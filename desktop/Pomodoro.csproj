@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Pomodoro</AssemblyName>
+    <RootNamespace>Pomodoro</RootNamespace>
+    <ApplicationIcon>..\app\favicon.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <DefaultItemExcludes>$(DefaultItemExcludes);SelfCheck\**</DefaultItemExcludes>
+  </PropertyGroup>
+</Project>
