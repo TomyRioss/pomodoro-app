@@ -202,6 +202,49 @@ try
     Run(s, At(3, 51), At(4, 1));
     Check("4am rollover to another list: no skip", s.ResetDay == "2026-12-15" && s.ActiveTasks() == s.Tasks && !s.SkipBreak);
 
+    Console.WriteLine("-- start any task, reset");
+    s = New(At(10), Item("A", 10), Item("B", 10), Item("C", 10));
+    var (ta, tb, tc) = (s.Tasks[0], s.Tasks[1], s.Tasks[2]);
+    s.CurrentLeafId = tc.Id; s.SecondsLeft = tc.RemainingSeconds; // phase sized to C
+    Start(s, At(10)); Run(s, At(10), At(10, 1));
+    Check($"started C: C gets the work (C {tc.WorkedSeconds}s, A {ta.WorkedSeconds}s)", tc.WorkedSeconds == 60 && ta.WorkedSeconds == 0 && tb.WorkedSeconds == 0);
+    s = New(At(10), Item("A", 10), Item("B", 10), Item("C", 1));
+    (ta, tb, tc) = (s.Tasks[0], s.Tasks[1], s.Tasks[2]);
+    s.CurrentLeafId = tc.Id; s.SecondsLeft = 180;
+    Start(s, At(10)); Run(s, At(10), At(10, 3));
+    Check($"C finished, leftover top to bottom (C {tc.WorkedSeconds}s, A {ta.WorkedSeconds}s, B {tb.WorkedSeconds}s)", tc is { Done: true, WorkedSeconds: 60 } && ta.WorkedSeconds == 120 && tb.WorkedSeconds == 0);
+    s = New(At(10), Item("P", 0, Item("S1", 1), Item("S2", 1)));
+    var rp = s.Tasks[0];
+    s.SecondsLeft = 120;
+    Start(s, At(10)); Run(s, At(10), At(10, 2));
+    Check("both subblocks done, block done", rp.Done && rp.Subs.All(x => x.Done));
+    double workedBefore = s.Today.WorkedSeconds;
+    s.ResetTask(rp.Subs[0]);
+    Check($"reset subblock: cleared (done {rp.Subs[0].Done}, {rp.Subs[0].WorkedSeconds}s)", rp.Subs[0] is { Done: false, WorkedSeconds: 0 });
+    Check($"reset subblock: block not done ({rp.WorkedSeconds}s)", !rp.Done && rp.WorkedSeconds == 60 && rp.Subs[1].Done);
+    Near("reset subblock: day's worked time kept", workedBefore, s.Today.WorkedSeconds);
+    var sp = Item("P", 0, Item("S1", 1), Item("S2", 30));
+    sp.Subs[0].Done = true; sp.Recalc();
+    s = New(At(10), sp, Item("D", 10));
+    Check("start a block: first undone subblock", s.StartLeafOf(sp) == sp.Subs[1]);
+    var allDone = Item("Q", 0, Item("Q1", 1), Item("Q2", 1));
+    foreach (var x in allDone.Subs) x.Done = true;
+    allDone.Recalc();
+    s.Tasks.Add(allDone);
+    Check("start an all-done block: nothing", s.StartLeafOf(allDone) == null);
+    s.Tasks[1].Done = true;
+    Check("start a done task: nothing", s.StartLeafOf(s.Tasks[1]) == null);
+    s = New(At(10), Item("A", 10), Item("B", 10));
+    ta = s.Tasks[0];
+    s.CurrentLeafId = ta.Id; s.SecondsLeft = ta.RemainingSeconds;
+    Start(s, At(10)); Run(s, At(10), At(10, 1));
+    s.ResetTask(ta); // while it runs
+    Run(s, At(10, 1), At(10, 2)); Pause(s, At(10, 2)); Run(s, At(10, 2), At(10, 3));
+    Check($"reset running task: no negatives (A {ta.WorkedSeconds}s, left {s.SecondsLeft}s, remaining {ta.RemainingSeconds}s)",
+        ta.WorkedSeconds >= 0 && ta.RemainingSeconds >= 0 && s.SecondsLeft >= 0 && s.Today.WorkedSeconds >= 0 && s.Today.PausedSeconds >= 0 && s.Tasks.All(t => t.WorkedSeconds >= 0));
+    Check($"reset running task: work after the reset still goes to it (A {ta.WorkedSeconds}s, B {s.Tasks[1].WorkedSeconds}s)", ta.WorkedSeconds == 60 && s.Tasks[1].WorkedSeconds == 0);
+    Near("reset running task: day's worked time keeps counting", 120, s.Today.WorkedSeconds);
+
     Console.WriteLine("-- history");
     var file = Path.Combine(dir, "h", "history.json");
     var h = new History(file);

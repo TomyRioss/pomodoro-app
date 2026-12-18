@@ -168,23 +168,41 @@ public partial class AppState
         }
     }
 
-    /// Spends worked seconds on pending leaves (subblocks, or tasks without any) top -> bottom, completing each one that reaches 0.
+    /// Spends worked seconds on the block the phase was started for, then on pending leaves (subblocks, or tasks without any)
+    /// top -> bottom, completing each one that reaches 0.
     void ApplyWork(int seconds)
     {
         int left = seconds;
+        var cur = ActiveTasks().SelectMany(t => t.Leaves()).FirstOrDefault(l => l.Id == CurrentLeafId && !l.Done);
+        if (cur != null) left -= Spend(cur, left);
         foreach (var t in ActiveTasks())
         {
             foreach (var l in t.Leaves())
-            {
-                if (l.Done || left <= 0) continue;
-                int spent = Math.Min(left, l.RemainingSeconds);
-                left -= spent;
-                l.WorkedSeconds += spent;
-                l.Done = l.WorkedSeconds >= l.EstimatedMinutes * 60;
-            }
+                if (!l.Done && left > 0) left -= Spend(l, left);
             t.Recalc();
         }
     }
+
+    static int Spend(TaskItem l, int left)
+    {
+        int spent = Math.Min(left, l.RemainingSeconds);
+        l.WorkedSeconds += spent;
+        l.Done = l.WorkedSeconds >= l.EstimatedMinutes * 60;
+        return spent;
+    }
+
+    /// Clears a task's progress (and its subblocks'). The day's worked time keeps what was really worked.
+    public void ResetTask(TaskItem t)
+    {
+        t.Done = false; t.WorkedSeconds = 0;
+        foreach (var s in t.Subs) { s.Done = false; s.WorkedSeconds = 0; }
+        t.Recalc();
+        ParentOf(t)?.Recalc();
+    }
+
+    /// The leaf that starting t works on: t itself, or its first pending subblock. Null when all of it is done.
+    public TaskItem? StartLeafOf(TaskItem t) =>
+        t.Subs.Count == 0 ? (t.Done ? null : t) : t.Subs.FirstOrDefault(s => !s.Done);
 
     /// Takes the snapshot before progress is cleared. It waits in state.json until history.json has it.
     void CloseDay()

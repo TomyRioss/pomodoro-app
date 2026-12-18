@@ -58,9 +58,11 @@ sealed partial class MainForm
         ShowPending();
     }
 
+    /// The block chosen with Start keeps the next work phase until it is done; then the first pending one.
     int NextWorkSeconds()
     {
-        var next = S.NextLeaf();
+        var chosen = S.ActiveTasks().SelectMany(t => t.Leaves()).FirstOrDefault(l => l.Id == S.CurrentLeafId && !l.Done);
+        var next = chosen ?? S.NextLeaf();
         S.CurrentLeafId = next?.Id;
         int mins = next != null ? Math.Max(1, (int)Math.Ceiling(next.RemainingSeconds / 60.0)) : S.WorkDuration;
         S.WorkPhaseSeconds = mins * 60;
@@ -111,12 +113,49 @@ sealed partial class MainForm
         }
         else
         {
-            // fresh work phase and a subblock is next: size the timer to that subblock
-            if (S.Mode == "work" && S.SecondsLeft == S.WorkPhaseSeconds && S.ParentOf(S.NextLeaf()) != null)
+            // fresh work phase: size the timer to the next block and mark it as the current one
+            if (S.Mode == "work" && S.SecondsLeft == S.WorkPhaseSeconds)
                 S.SecondsLeft = NextWorkSeconds();
             S.DeadlineUtc = DateTime.UtcNow.AddSeconds(S.SecondsLeft);
             S.IsRunning = true;
         }
+        Commit();
+    }
+
+    /// Start button of a task row: works on that task now. On the task already in progress it pauses or resumes.
+    void StartTask(TaskItem t)
+    {
+        Tick();
+        // same rule as the row's running state: the task or one of its subs is the current block
+        bool isActive = S.CurrentLeafId != null && (t.Id == S.CurrentLeafId || t.Subs.Any(s => s.Id == S.CurrentLeafId));
+        bool midPhase = S.IsRunning || (S.SecondsLeft > 0 && S.SecondsLeft < S.WorkPhaseSeconds);
+        if (isActive && S.Mode == "work" && !S.IsPendingTransition && midPhase)
+        {
+            StartPause();
+            return;
+        }
+        var leaf = S.StartLeafOf(t);
+        if (leaf == null) { SystemSounds.Beep.Play(); return; }
+        alarm.Stop(); previewing = false;
+        HidePending();
+        S.IsPendingTransition = false;
+        S.SkipBreak = false;
+        S.Mode = "work";
+        S.CurrentLeafId = leaf.Id;
+        int secs = Math.Max(1, (int)Math.Ceiling(leaf.RemainingSeconds / 60.0)) * 60;
+        S.WorkPhaseSeconds = S.SecondsLeft = secs;
+        S.DeadlineUtc = DateTime.UtcNow.AddSeconds(secs);
+        S.IsRunning = true;
+        Commit();
+    }
+
+    /// Reset button of a task row: clears its progress. Time already worked today stays counted.
+    void ResetTaskClicked(TaskItem t)
+    {
+        Tick();
+        S.ResetTask(t);
+        S.RecheckSkipBreak();
+        RefreshPending();
         Commit();
     }
 

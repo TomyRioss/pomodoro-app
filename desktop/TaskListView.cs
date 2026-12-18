@@ -13,6 +13,7 @@ enum ListMode
     Tick = 2,     // mark as done by hand
     Done = 4,     // show what is done
     Worked = 8,   // show worked / estimated instead of left / estimated
+    Run = 16,     // start / pause and reset icons on each row (main window only)
     Live = Edit | Tick | Done,
     Tracker = Done | Worked,
 }
@@ -43,10 +44,19 @@ sealed class TaskListView : Panel
     public event Action? Changed;
     /// The number of rows or the mode changed, so Height did too.
     public event Action? HeightChanged;
+    /// The user clicked the start / pause or reset icon of a row.
+    public event Action<TaskItem>? StartClicked, ResetClicked;
+    /// True when the row's task (or one of its subs, for a parent) is the running leaf.
+    public Func<TaskItem, bool>? IsRunningTask;
 
     bool Editable => mode.HasFlag(ListMode.Edit);
     bool CanTick => mode.HasFlag(ListMode.Tick);
     bool ShowsDone => mode.HasFlag(ListMode.Done);
+    bool CanRun => mode.HasFlag(ListMode.Run);
+    bool Running(TaskItem t) => CanRun && IsRunningTask?.Invoke(t) == true;
+
+    /// Redraws the rows, e.g. when the running task changes.
+    public void Redraw() => lstTasks.Invalidate();
 
     int D(double v) => (int)Math.Round(v * DeviceDpi / 96.0);
 
@@ -179,7 +189,7 @@ sealed class TaskListView : Panel
     bool IsSub(int i) => rows[i].Parent != null;
 
     // What the mode does not allow gets no width, so it is neither drawn nor clickable.
-    (Rectangle grip, Rectangle check, Rectangle name, Rectangle mins, Rectangle edit, Rectangle del, Rectangle add) Zones(Rectangle r, bool sub)
+    (Rectangle grip, Rectangle check, Rectangle name, Rectangle mins, Rectangle edit, Rectangle del, Rectangle add, Rectangle start, Rectangle reset) Zones(Rectangle r, bool sub)
     {
         int y = r.Y, h = r.Height;
         bool ed = Editable;
@@ -188,9 +198,12 @@ sealed class TaskListView : Panel
         var del = ed ? new Rectangle(r.Right - D(28), y, D(22), h) : new Rectangle(r.Right - D(6), y, 0, h);
         var edit = ed ? new Rectangle(del.X - D(24), y, D(22), h) : del;
         var add = sub || !ed ? new Rectangle(edit.X, y, 0, h) : new Rectangle(edit.X - D(24), y, D(22), h);
-        var mins = new Rectangle(add.X - D(66), y, D(62), h);
+        bool run = CanRun;
+        var reset = run ? new Rectangle(add.X - D(24), y, D(22), h) : new Rectangle(add.X, y, 0, h);
+        var start = run ? new Rectangle(reset.X - D(24), y, D(22), h) : reset;
+        var mins = new Rectangle(start.X - D(66), y, D(62), h);
         var name = new Rectangle(check.Right + D(6), y, mins.X - check.Right - D(10), h);
-        return (grip, check, name, mins, edit, del, add);
+        return (grip, check, name, mins, edit, del, add, start, reset);
     }
 
     int RowAt(Point p)
@@ -216,7 +229,7 @@ sealed class TaskListView : Panel
             {
                 var z = Zones(ItemRect(i), IsSub(i));
                 if (z.grip.Contains(e.Location)) cursor = Cursors.SizeAll;
-                else if ((CanTick && z.check.Contains(e.Location)) || z.add.Contains(e.Location) || z.edit.Contains(e.Location) || z.del.Contains(e.Location)) cursor = Cursors.Hand;
+                else if ((CanTick && z.check.Contains(e.Location)) || z.add.Contains(e.Location) || z.start.Contains(e.Location) || z.reset.Contains(e.Location) || z.edit.Contains(e.Location) || z.del.Contains(e.Location)) cursor = Cursors.Hand;
             }
             lstTasks.Cursor = cursor;
             if (dragIndex >= 0 && dragIndex < rows.Count && e.Button == MouseButtons.Left && Math.Abs(e.Y - dragStart.Y) > D(4))
@@ -236,6 +249,8 @@ sealed class TaskListView : Panel
             var (item, parent) = rows[i];
             var z = Zones(ItemRect(i), parent != null);
             if (z.check.Contains(e.Location)) { if (CanTick) { ToggleDone(item, parent); Changed?.Invoke(); } }
+            else if (z.start.Contains(e.Location)) StartClicked?.Invoke(item);
+            else if (z.reset.Contains(e.Location)) ResetClicked?.Invoke(item);
             else if (z.add.Contains(e.Location)) SetAddParent(addParent == item ? null : item);
             else if (z.edit.Contains(e.Location)) BeginRename(i);
             else if (z.del.Contains(e.Location))
@@ -337,14 +352,15 @@ sealed class TaskListView : Panel
         using (var bg = new SolidBrush(lstTasks.BackColor)) g.FillRectangle(bg, e.Bounds);
         if (e.Index < 0 || e.Index >= rows.Count) return;
         var (t, parent) = rows[e.Index];
-        bool sub = parent != null, done = ShowsDone && t.Done;
+        bool sub = parent != null, done = ShowsDone && t.Done, running = Running(t);
+        var RunRed = ColorTranslator.FromHtml("#C0392B");
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = RowRect(e.Bounds, sub);
         var z = Zones(r, sub);
 
         using (var path = RoundRect(r, D(8)))
         using (var fill = new SolidBrush(done ? Blend(Color.White, Green, 0.2) : Color.FromArgb(252, 252, 252)))
-        using (var pen = new Pen(t == addParent ? Red : done ? Blend(Color.White, Green, 0.53) : Color.FromArgb(228, 228, 228)))
+        using (var pen = new Pen(running ? RunRed : t == addParent ? Red : done ? Blend(Color.White, Green, 0.53) : Color.FromArgb(228, 228, 228), running ? Math.Max(1.5f, D(1.5)) : 1f))
         {
             g.FillPath(fill, path);
             g.DrawPath(pen, path);
@@ -382,8 +398,13 @@ sealed class TaskListView : Panel
             : ShowsDone && t.WorkedSeconds > 0 && !t.Done ? $"{(int)Math.Ceiling(t.RemainingSeconds / 60.0)}/{t.EstimatedMinutes}m"
             : $"{t.EstimatedMinutes}m";
         TextRenderer.DrawText(g, mins, monoSmall, z.mins, Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
-        if (!Editable) return;
         const TextFormatFlags Centered = TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter;
+        if (CanRun)
+        {
+            TextRenderer.DrawText(g, running ? "\uE769" : "\uE768", iconFont, z.start, running ? RunRed : Muted, Centered);
+            TextRenderer.DrawText(g, "\uE72C", iconFont, z.reset, Muted, Centered);
+        }
+        if (!Editable) return;
         if (!sub) TextRenderer.DrawText(g, "", iconFont, z.add, t == addParent ? TextDark : Muted, Centered);
         TextRenderer.DrawText(g, "", iconFont, z.edit, Muted, Centered);
         TextRenderer.DrawText(g, "", iconFont, z.del, Muted, Centered);

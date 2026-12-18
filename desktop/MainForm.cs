@@ -22,6 +22,7 @@ sealed partial class MainForm : Form
     ToolStripItem trayStart = null!;
     TransitionDialog? pendingDlg;
     WeekForm? week;
+    string? drawnRunningLeaf; // running leaf the task list was last drawn for
     bool exiting, trayHintShown, settingsOpen, previewing, saveErrorShown, archiveErrorShown, quoteFailed;
     long lastSaveTick, nextArchiveTick; // Environment.TickCount64
 
@@ -102,6 +103,9 @@ sealed partial class MainForm : Form
         sessPanel.MouseClick += ClickSessions;
         taskList.Changed += Commit;
         taskList.HeightChanged += LayoutAll;
+        taskList.StartClicked += StartTask;
+        taskList.ResetClicked += ResetTaskClicked;
+        taskList.IsRunningTask = t => S.IsRunning && S.Mode == "work" && (t.Id == S.CurrentLeafId || t.Subs.Any(s => s.Id == S.CurrentLeafId));
 
         alarm.Tone = S.Tone;
         ticker.Tick += (_, _) => Tick();
@@ -183,7 +187,7 @@ sealed partial class MainForm : Form
         var tasks = S.ActiveTasks();
         var day = S.TodayWeekday;
         lblTasks.Text = S.IsCustom(day) ? $"{day.ToString().ToUpperInvariant()} TASKS" : "TASKS";
-        taskList.Bind(tasks, ListMode.Live, "No tasks yet, add one above");
+        taskList.Bind(tasks, ListMode.Live | ListMode.Run, "No tasks yet, add one above");
         lblTaskCount.Text = tasks.Count > 0 ? $"{tasks.Count(t => t.Done)}/{tasks.Count}" : "";
         lblTaskCount.Left = cardTasks.Width - D(16) - lblTaskCount.Width;
     }
@@ -232,6 +236,9 @@ sealed partial class MainForm : Form
         btnSessReset.Left = cardSessions.Width - D(16) - btnSessReset.Width;
         lblSessCount.Left = btnSessReset.Left - D(6) - lblSessCount.Width;
         sessPanel.Invalidate();
+
+        string? runningLeaf = S.IsRunning && work ? S.CurrentLeafId : null;
+        if (runningLeaf != drawnRunningLeaf) { drawnRunningLeaf = runningLeaf; taskList.Redraw(); }
 
         lblQuote.Text = S.QuoteText != null ? $"“{S.QuoteText}”\n- {S.QuoteAuthor}" : quoteFailed ? "Could not load quote." : "";
         lblQuote.Left = (scroll.ClientSize.Width - lblQuote.Width) / 2;
