@@ -11,8 +11,8 @@ sealed class WeekForm : Form
 
     readonly AppState S;
     readonly History history;
-    readonly Action<DayOfWeek, bool> setCustom;
     DateTime weekStart, selected; // weekStart is a Monday
+    bool planning; // editing the weekly plan instead of showing the selected day
 
     readonly Font dayFont = new("Segoe UI", 7.5f, FontStyle.Bold);
     readonly Font numberFont = new("Segoe UI", 14f, FontStyle.Bold);
@@ -32,11 +32,10 @@ sealed class WeekForm : Form
 
     int D(double v) => (int)Math.Round(v * DeviceDpi / 96.0);
 
-    public WeekForm(AppState state, History history, Action<DayOfWeek, bool> setCustom, Action commit)
+    public WeekForm(AppState state, History history, Action planChanged)
     {
         S = state;
         this.history = history;
-        this.setCustom = setCustom;
 
         AutoScaleMode = AutoScaleMode.None;
         Text = "Pomodoro - Week";
@@ -71,9 +70,15 @@ sealed class WeekForm : Form
         btnPrev.Click += (_, _) => GoTo(selected.AddDays(-7));
         btnNext.Click += (_, _) => GoTo(selected.AddDays(7));
         btnToday.Click += (_, _) => GoTo(Today);
-        btnPlan.Click += (_, _) => TogglePlan();
-        strip.DayClick += i => GoTo(weekStart.AddDays(i));
-        taskList.Changed += commit; // saves and refreshes both windows
+        btnPlan.Click += (_, _) =>
+        {
+            planning = !planning;
+            taskList.ClearInput();
+            RefreshView();
+            LayoutAll();
+        };
+        strip.DayClick += i => { if (planning) taskList.ClearInput(); planning = false; GoTo(weekStart.AddDays(i)); };
+        taskList.Changed += planChanged; // saves and refreshes both windows
         taskList.HeightChanged += LayoutAll;
 
         GoTo(Today);
@@ -110,17 +115,6 @@ sealed class WeekForm : Form
         LayoutAll();
     }
 
-    void TogglePlan()
-    {
-        var day = selected.DayOfWeek;
-        bool custom = S.IsCustom(day);
-        if (custom && MessageBox.Show(this,
-                $"Go back to the base list on {day}s?\n\nThe custom {day} list will be deleted." +
-                (day == Today.DayOfWeek ? "\nToday's progress is kept only for tasks that are also in the base list." : ""),
-                "Pomodoro", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-        setCustom(day, !custom);
-    }
-
     /// Called on every change in the main window too, so today stays live.
     public void RefreshView()
     {
@@ -129,29 +123,39 @@ sealed class WeekForm : Form
         lblWeek.Text = $"{weekStart.ToString("MMM d", En)} - {end.ToString(end.Month == weekStart.Month ? "d, yyyy" : "MMM d, yyyy", En)}";
         strip.Invalidate();
 
-        bool past = selected < Today, today = selected == Today, custom = S.IsCustom(selected.DayOfWeek);
-        var tasks = TasksFor(selected);
-        var record = past || today ? RecordFor(selected) : null;
-        lblDay.Text = selected.ToString("dddd, MMMM d", En);
-        lblKind.Text = past ? (record == null ? "No record for this day" : "Past day")
-            : (today ? "Today, " : "Planned, ") + (custom ? $"custom list for every {selected.DayOfWeek}" : "base list");
-        btnPlan.Visible = !past;
-        btnPlan.Text = custom ? "Back to base list" : $"Customize {selected.DayOfWeek}s";
-
-        string count = $"{tasks.Count(t => t.Done)}/{tasks.Count}";
-        if (record != null) stats.Set(StatsBar.DayItems(record).Prepend(("TASKS", count)).ToArray());
-        else if (past) stats.Set();
-        else stats.Set(("TASKS", $"{tasks.Count}"), ("PLANNED", StatsBar.Time(tasks.Sum(t => t.EstimatedMinutes * 60.0))));
-
-        var mode = past ? ListMode.Tracker
-            : (today ? ListMode.Tracker : ListMode.PlanView) | (custom ? ListMode.Edit : 0);
-        taskList.Bind(tasks, mode, past && record == null ? "The app did not record this day" : "No tasks");
+        btnPlan.Text = planning ? "Done" : "Edit weekly plan";
+        stats.Visible = !planning;
+        if (planning)
+        {
+            lblDay.Text = "Weekly plan";
+            lblKind.Text = "";
+            taskList.Bind(S.Tasks, ListMode.Edit | ListMode.Days, "No tasks");
+        }
+        else ShowDay();
 
         if (lblError.Text != (history.Error ?? ""))
         {
             lblError.Text = history.Error ?? "";
             LayoutAll();
         }
+    }
+
+    void ShowDay()
+    {
+        bool past = selected < Today, today = selected == Today;
+        var tasks = TasksFor(selected);
+        var record = past || today ? RecordFor(selected) : null;
+        lblDay.Text = selected.ToString("dddd, MMMM d", En);
+        lblKind.Text = past ? (record == null ? "No record for this day" : "Past day") : today ? "Today" : "Planned";
+
+        string count = $"{tasks.Count(t => t.Done)}/{tasks.Count}";
+        if (record != null) stats.Set(StatsBar.DayItems(record).Prepend(("TASKS", count)).ToArray());
+        else if (past) stats.Set();
+        else stats.Set(("TASKS", $"{tasks.Count}"), ("PLANNED", StatsBar.Time(tasks.Sum(t => t.EstimatedMinutes * 60.0))));
+
+        var mode = past ? ListMode.Tracker : today ? ListMode.Tracker | ListMode.Edit : ListMode.PlanView;
+        taskList.Bind(tasks, mode, past && record == null ? "The app did not record this day" : "No tasks",
+            source: today ? S.Tasks : null);
     }
 
     void LayoutAll()
@@ -174,7 +178,7 @@ sealed class WeekForm : Form
         lblKind.Location = new Point(D(15), cy);
         cy += lblKind.Height + D(10);
         stats.Bounds = new Rectangle(D(16), cy, W - D(32), D(38));
-        cy += D(50);
+        if (!planning) cy += D(50);
         taskList.SetBounds(D(16), cy, W - D(32), taskList.Height);
         taskList.Arrange();
         card.Bounds = new Rectangle(x0, y, W, taskList.Bottom + D(14));
@@ -208,8 +212,6 @@ sealed class WeekForm : Form
             using (var b = new SolidBrush(Red)) g.FillRectangle(b, tag);
             TextRenderer.DrawText(g, "TODAY", dayFont, tag, TextDark, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
-        else if (!past && S.IsCustom(day.DayOfWeek))
-            TextRenderer.DrawText(g, "Custom", smallFont, new Rectangle(x, y, w, D(14)), Muted, Right);
         y += D(16);
         TextRenderer.DrawText(g, day.Day.ToString(En), numberFont, new Rectangle(x, y, w, D(28)), TextDark, Left);
         y += D(32);

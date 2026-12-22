@@ -134,73 +134,91 @@ try
     s.Advance(At(10, 0, 0, 14)); // clock exactly 1 day back
     Check("clock 1 day back: stays on the current day", s.ResetDay == "2026-12-15" && s.Tasks[0].WorkedSeconds == 600 && s.Unarchived.Count == 0);
 
-    Console.WriteLine("-- active list");
-    var sub = Item("Sub", 30);
-    s = New(At(10), Item("A", 60), Item("P", 0, sub, Item("Sub2", 30)));
-    s.Tasks[0].Done = true; sub.WorkedSeconds = 120; s.Tasks[1].Recalc(); s.CurrentLeafId = sub.Id;
-    Check("base list by default", s.ActiveTasks() == s.Tasks);
-    s.Customize(DayOfWeek.Wednesday);
-    var wed = s.ListFor(DayOfWeek.Wednesday);
-    Check("another day's list does not change today", s.ActiveTasks() == s.Tasks);
-    Check("another day starts with no progress", wed.All(t => !t.Done && t.RealWorkedSeconds == 0) && wed.Count == 2);
-    s.Customize(DayOfWeek.Tuesday);
-    var tue = s.ActiveTasks();
-    Check("customizing today switches the list and keeps progress", tue != s.Tasks && tue[0].Done && tue[1].Subs[0].WorkedSeconds == 120);
-    Check("copies have new ids", tue[0].Id != s.Tasks[0].Id && tue[1].Subs[0].Id != sub.Id);
-    Check("current block follows the copy", s.CurrentLeafId == tue[1].Subs[0].Id);
-    Start(s, At(10)); Run(s, At(10), At(10, 1));
-    Check("work goes to the custom list only", tue[1].Subs[0].WorkedSeconds == 180 && sub.WorkedSeconds == 120);
-    tue.Add(Item("Only Tuesday", 10));
-    s.BackToBase(DayOfWeek.Tuesday);
-    Check("back to base keeps progress of shared tasks", s.ActiveTasks() == s.Tasks && sub.WorkedSeconds == 180 && s.Tasks[0].Done && s.Tasks.Count == 2);
-    Check("current block follows back", s.CurrentLeafId == sub.Id && s.NextLeaf() == sub);
-    s.Customize(DayOfWeek.Tuesday);
-    s.ActiveTasks().Clear();
-    Check("an emptied custom day stays custom", s.ActiveTasks().Count == 0 && s.Tasks.Count == 2);
-    Run(s, At(10, 1), At(10, 2));
-    s.CurrentLeafId = "gone"; s.Save(); s = AppState.Load();
-    Check("week plan survives save and load", s.IsCustom(DayOfWeek.Wednesday) && s.IsCustom(DayOfWeek.Tuesday) && s.ListFor(DayOfWeek.Wednesday)[1].Subs.Count == 2);
-    s.Advance(At(5, 0, 0, 16));
-    Check("next day uses its own list, no stale block", s.ActiveTasks() == s.ListFor(DayOfWeek.Wednesday) && s.CurrentLeafId == null);
-    static string Dump(List<TaskItem> l) => JsonSerializer.Serialize(l);
-    static void EditList(List<TaskItem> l)
-    {
-        l[0].Name += " edited"; l[0].EstimatedMinutes += 15;
-        l[1].Subs[0].Name += " edited"; l[1].Subs.Add(Item("Added sub", 5)); l[1].Recalc();
-        l.Add(Item("Added", 10));
-    }
-    s = New(At(10), Item("A", 60), Item("P", 0, Item("S1", 30)));
-    s.Customize(DayOfWeek.Wednesday); s.Customize(DayOfWeek.Tuesday); // another day and today
-    string wedDump = Dump(s.ListFor(DayOfWeek.Wednesday)), tueDump = Dump(s.ListFor(DayOfWeek.Tuesday)), baseDump = Dump(s.Tasks);
-    EditList(s.Tasks);
-    Check("editing the base list leaves custom days unchanged", Dump(s.ListFor(DayOfWeek.Wednesday)) == wedDump && Dump(s.ListFor(DayOfWeek.Tuesday)) == tueDump && Dump(s.Tasks) != baseDump);
-    baseDump = Dump(s.Tasks);
-    EditList(s.ListFor(DayOfWeek.Wednesday)); EditList(s.ListFor(DayOfWeek.Tuesday));
-    Check("editing custom days leaves the base list unchanged", Dump(s.Tasks) == baseDump && Dump(s.ListFor(DayOfWeek.Wednesday)) != wedDump && Dump(s.ListFor(DayOfWeek.Tuesday)) != tueDump);
-    wedDump = Dump(s.ListFor(DayOfWeek.Wednesday));
-    EditList(s.ListFor(DayOfWeek.Tuesday));
-    Check("editing one custom day leaves another unchanged", Dump(s.ListFor(DayOfWeek.Wednesday)) == wedDump);
+    Console.WriteLine("-- days per task");
+    static TaskItem Off(TaskItem t, params DayOfWeek[] days) { t.OffDays = days.ToHashSet(); return t; }
+    static string Names(List<TaskItem> l) => string.Join(",", l.Select(t => t.Name));
+    s = New(At(10), Off(Item("A", 60), DayOfWeek.Tuesday), Item("B", 60), Off(Item("P", 0, Item("S1", 30)), DayOfWeek.Wednesday));
+    var (off, on) = (s.Tasks[0], s.Tasks[1]);
+    Check("no off days = every day", Enum.GetValues<DayOfWeek>().All(on.OnDay) && on.OffDays.Count == 0);
+    Check("off day", !off.OnDay(DayOfWeek.Tuesday) && off.OnDay(DayOfWeek.Wednesday));
+    Check("ListFor filters by day, keeping order", Names(s.ListFor(DayOfWeek.Tuesday)) == "B,P" && Names(s.ListFor(DayOfWeek.Wednesday)) == "A,B" && Names(s.ListFor(DayOfWeek.Monday)) == "A,B,P");
+    Check("today's list is ListFor(today)", Names(s.ActiveTasks()) == "B,P");
+    Check("ListFor is always a new list with the same tasks", s.ListFor(DayOfWeek.Monday) != s.Tasks && s.ListFor(DayOfWeek.Monday) != s.ListFor(DayOfWeek.Monday) && s.ListFor(DayOfWeek.Monday)[0] == off);
+    s.CurrentLeafId = off.Id;
+    Check("next block skips the task off today", s.NextLeaf() == on);
+    Start(s, At(10)); Run(s, At(10), At(10, 1)); Pause(s, At(10, 1));
+    Check($"task off today gets no time, even as current block (A {off.WorkedSeconds}s, B {on.WorkedSeconds}s)", off is { Done: false, WorkedSeconds: 0 } && on.WorkedSeconds == 60);
+    s.Save(); s = AppState.Load();
+    Check("off days survive save and load", s.Tasks[0].OffDays.SetEquals(new[] { DayOfWeek.Tuesday }) && s.Tasks[1].OffDays.Count == 0 && s.Tasks[2].OffDays.SetEquals(new[] { DayOfWeek.Wednesday }));
+    s.Advance(At(10, 0, 0, 16));
+    Check("day record has only that day's tasks", s.Unarchived.Count == 1 && Names(s.Unarchived[0].Tasks) == "B,P");
+    Check("next day: its own tasks, progress cleared", Names(s.ActiveTasks()) == "A,B" && s.Tasks.Count == 3 && s.Tasks.All(t => !t.Done && t.RealWorkedSeconds == 0));
+    s = New(At(10), Off(Item("A", 60), DayOfWeek.Tuesday), Item("B", 60));
+    s.Tasks[1].Done = true;
+    Start(s, At(10)); Run(s, At(10), At(10, 1)); Pause(s, At(10, 1)); Run(s, At(10, 1), At(10, 2));
+    Check("only off tasks pending: no block, no pause", s.NextLeaf() == null && s.Today.PausedSeconds == 0 && s.Tasks[0].WorkedSeconds == 0);
+
+    Console.WriteLine("-- log free time");
+    s = New(At(10), Off(Item("A", 60), DayOfWeek.Tuesday), Item("B", 60));
+    s.FreeSeconds = 90;
+    s.LogFree(null, "Free");
+    Check("new task goes to Tasks and shows today", Names(s.Tasks) == "A,B,Free" && Names(s.ActiveTasks()) == "B,Free" && s.FreeSeconds == 0);
+    Check("new task is done, with the free time, every day", s.Tasks[^1] is { Done: true, WorkedSeconds: 90, EstimatedMinutes: 2 } && s.Tasks[^1].OffDays.Count == 0);
+    s.FreeSeconds = 30;
+    s.LogFree(s.Tasks[1], "");
+    Check("free time on an existing task", s.Tasks[1].WorkedSeconds == 30 && s.Tasks.Count == 3 && s.FreeSeconds == 0);
 
     Console.WriteLine("-- skip break");
     static TaskItem Block() => Item("A", 0, Item("A1", 1), Item("A2", 30));
-    s = New(At(10), Item("X", 60)); // base [X], Tuesday's list [A{A1,A2}]
-    s.WeekPlan[DayOfWeek.Tuesday] = new() { Block() };
-    var blk = s.ActiveTasks()[0];
+    s = New(At(10), Block(), Item("X", 60));
+    var blk = s.Tasks[0];
     s.CurrentLeafId = blk.Subs[0].Id; s.SecondsLeft = 60;
     Start(s, At(10)); Run(s, At(10), At(10, 1));
     Check("A1 done, A2 next: skip the break", s.IsPendingTransition && blk.Subs[0].Done && s.SkipBreak);
     Run(s, At(10, 1), At(10, 2));
     Check("sibling, no switch: skip stays", s.SkipBreak);
-    s.BackToBase(DayOfWeek.Tuesday);
-    Check("back to base [X]: no skip", s.ActiveTasks() == s.Tasks && !s.SkipBreak);
-    s = New(At(3, 50), Item("X", 60)); // Monday's list [A{A1,A2}], Tuesday uses the base [X]
-    s.WeekPlan[DayOfWeek.Monday] = new() { Block() };
-    blk = s.ActiveTasks()[0];
+    blk.OffDays.Add(DayOfWeek.Tuesday);
+    s.RecheckSkipBreak();
+    Check("block turned off today: no skip", Names(s.ActiveTasks()) == "X" && !s.SkipBreak);
+    s = New(At(3, 50), Off(Block(), DayOfWeek.Tuesday), Item("X", 60)); // on Monday, off on Tuesday
+    blk = s.Tasks[0];
     s.CurrentLeafId = blk.Subs[0].Id; s.SecondsLeft = 60;
     Start(s, At(3, 50)); Run(s, At(3, 50), At(3, 51));
     Check("before 4am: skip the break", s.IsPendingTransition && s.SkipBreak);
     Run(s, At(3, 51), At(4, 1));
-    Check("4am rollover to another list: no skip", s.ResetDay == "2026-12-15" && s.ActiveTasks() == s.Tasks && !s.SkipBreak);
+    Check("4am rollover, block off that day: no skip", s.ResetDay == "2026-12-15" && Names(s.ActiveTasks()) == "X" && !s.SkipBreak && s.CurrentLeafId == null);
+
+    Console.WriteLine("-- off tasks: rollover, subblocks, back on, day record");
+    s = New(At(3, 50), Item("A", 5), Item("P", 0, Item("S1", 5), Item("S2", 30)), Item("B", 60), Item("C", 10));
+    var (oa, op, oc) = (s.Tasks[0], s.Tasks[1], s.Tasks[3]);
+    Start(s, At(3, 50)); Run(s, At(3, 50), At(3, 59)); Pause(s, At(3, 59));
+    foreach (var t in new[] { oa, op, oc }) Off(t, DayOfWeek.Monday, DayOfWeek.Tuesday);
+    Check("before 4am: off task and off subblock have progress", oa is { Done: true, WorkedSeconds: 300 } && op.Subs[0].WorkedSeconds == 240);
+    s.Advance(At(4, 1));
+    Check("4am rollover resets off task and off subblocks too", s.ResetDay == "2026-12-15"
+        && new[] { oa, op, op.Subs[0], op.Subs[1] }.All(t => !t.Done && t.WorkedSeconds == 0) && op.RealWorkedSeconds == 0);
+    var offRec = s.Unarchived.Single();
+    Check($"day record: off tasks with work in, without work out (got {Names(offRec.Tasks)})", Names(offRec.Tasks) == "A,P,B");
+    Check("day record: off task and subblock keep their progress", offRec.Tasks[0] is { Done: true, WorkedSeconds: 300 } && offRec.Tasks[1].Subs[0].WorkedSeconds == 240);
+
+    s = New(At(10), Item("P", 0, Item("S1", 30), Item("S2", 30)), Item("B", 60));
+    var (fp, fb) = (s.Tasks[0], s.Tasks[1]);
+    s.CurrentLeafId = fp.Subs[0].Id;
+    Check("parent on: next is its first subblock", s.NextLeaf() == fp.Subs[0]);
+    Off(fp, DayOfWeek.Tuesday);
+    Check("parent off: next skips its subblocks", s.NextLeaf() == fb);
+    Start(s, At(10)); Run(s, At(10), At(10, 1)); Pause(s, At(10, 1));
+    Check("parent off: subblocks get no time", fp.Subs.All(x => x.WorkedSeconds == 0) && fb.WorkedSeconds == 60);
+
+    s = New(At(10), Item("A", 60), Item("P", 0, Item("S1", 1), Item("S2", 30)), Item("B", 60));
+    var (ra, rq) = (s.Tasks[0], s.Tasks[1]);
+    ra.WorkedSeconds = 120;
+    rq.Subs[0].WorkedSeconds = 60; rq.Subs[0].Done = true; rq.Subs[1].WorkedSeconds = 90; rq.Recalc();
+    Off(ra, DayOfWeek.Tuesday); Off(rq, DayOfWeek.Tuesday);
+    Start(s, At(10)); Run(s, At(10), At(10, 1)); Pause(s, At(10, 1));
+    ra.OffDays.Clear(); rq.OffDays.Clear();
+    Check("back on: task and subblocks keep their progress", ra.WorkedSeconds == 120 && rq.Subs[0] is { Done: true, WorkedSeconds: 60 } && rq.Subs[1].WorkedSeconds == 90 && rq.RealWorkedSeconds == 150);
+    Check("back on: it is next again", s.NextLeaf() == ra);
 
     Console.WriteLine("-- start any task, reset");
     s = New(At(10), Item("A", 10), Item("B", 10), Item("C", 10));
@@ -295,10 +313,12 @@ try
         {"Id":"m","Name":"Marketing","EstimatedMinutes":120,"Done":false,"WorkedSeconds":17,"Subs":[]}],
         "ResetDay":"2026-12-15","Tone":"sharp","QuoteText":"q","QuoteAuthor":"a","QuoteFetchedUtc":"2026-12-15T09:26:07.3735512Z"}
         """;
+    static string NoOffDays(string json) => json.Replace(",\"OffDays\":[]", "").Replace("\"OffDays\":[],", "");
+    old = NoOffDays(old);
     File.WriteAllText(Path.Combine(dir, "state.json"), old);
     s = AppState.Load();
     using (var before = JsonDocument.Parse(old))
-    using (var after = JsonDocument.Parse(JsonSerializer.Serialize(s)))
+    using (var after = JsonDocument.Parse(NoOffDays(JsonSerializer.Serialize(s))))
         foreach (var p in before.RootElement.EnumerateObject())
             Check($"{p.Name} unchanged", after.RootElement.TryGetProperty(p.Name, out var v) && JsonElement.DeepEquals(p.Value, v));
     double leaves = s.Tasks.SelectMany(t => t.Leaves()).Sum(l => l.WorkedSeconds);
@@ -315,7 +335,7 @@ try
     var reopen = DateTime.SpecifyKind(AppState.ParseDay(lastDay).AddDays(3).AddHours(10), DateTimeKind.Local).ToUniversalTime();
     using var oldDoc = JsonDocument.Parse(old);
     var oldTasks = oldDoc.RootElement.GetProperty("Tasks");
-    bool SameAsOld(List<TaskItem> l) => JsonElement.DeepEquals(oldTasks, JsonDocument.Parse(JsonSerializer.Serialize(l)).RootElement);
+    bool SameAsOld(List<TaskItem> l) => JsonElement.DeepEquals(oldTasks, JsonDocument.Parse(NoOffDays(JsonSerializer.Serialize(l))).RootElement);
     var ids = s.Tasks.SelectMany(t => t.Subs.Prepend(t)).Select(t => t.Id).ToList();
     s.Advance(reopen);
     Check("upgrade: moves to today", s.ResetDay == AppState.DayOf(reopen) && s.ResetDay == AppState.DayKey(AppState.ParseDay(lastDay).AddDays(3)));

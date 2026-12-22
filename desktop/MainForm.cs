@@ -187,9 +187,7 @@ sealed partial class MainForm : Form
     void RefreshTasks()
     {
         var tasks = S.ActiveTasks();
-        var day = S.TodayWeekday;
-        lblTasks.Text = S.IsCustom(day) ? $"{day.ToString().ToUpperInvariant()} TASKS" : "TASKS";
-        taskList.Bind(tasks, ListMode.Live | ListMode.Run, "No tasks yet, add one above");
+        taskList.Bind(tasks, ListMode.Live | ListMode.Run, "No tasks yet, add one above", source: S.Tasks);
         lblTaskCount.Text = tasks.Count > 0 ? $"{tasks.Count(t => t.Done)}/{tasks.Count}" : "";
         lblTaskCount.Left = cardTasks.Width - D(16) - lblTaskCount.Width;
     }
@@ -199,7 +197,7 @@ sealed partial class MainForm : Form
 
     void ShowWeek()
     {
-        if (week == null || week.IsDisposed) week = new WeekForm(S, history, SetCustomDay, Commit) { Icon = Icon };
+        if (week == null || week.IsDisposed) week = new WeekForm(S, history, PlanChanged) { Icon = Icon };
         week.Show();
         if (week.WindowState == FormWindowState.Minimized) week.WindowState = FormWindowState.Normal;
         week.Activate();

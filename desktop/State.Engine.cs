@@ -26,58 +26,14 @@ public partial class AppState
 
     public DayOfWeek TodayWeekday => ParseDay(ResetDay == "" ? DayOf(DateTime.UtcNow) : ResetDay).DayOfWeek;
 
-    public bool IsCustom(DayOfWeek d) => WeekPlan.ContainsKey(d);
-    public List<TaskItem> ListFor(DayOfWeek d) => WeekPlan.TryGetValue(d, out var list) ? list : Tasks;
+    /// Always a new list: adding to it or removing from it does not change Tasks.
+    public List<TaskItem> ListFor(DayOfWeek d) => Tasks.Where(t => t.OnDay(d)).ToList();
 
-    /// The list in use today: the weekday's custom list, or the base list.
+    /// The tasks that show up today.
     public List<TaskItem> ActiveTasks() => ListFor(TodayWeekday);
 
     public TaskItem? NextLeaf() => ActiveTasks().SelectMany(t => t.Leaves()).FirstOrDefault(t => !t.Done);
     public TaskItem? ParentOf(TaskItem? x) => x == null ? null : ActiveTasks().FirstOrDefault(t => t.Subs.Contains(x));
-
-    /// Gives a weekday its own list, copied from the base. Today's copy keeps today's progress.
-    public void Customize(DayOfWeek d)
-    {
-        if (IsCustom(d)) return;
-        bool today = d == TodayWeekday;
-        var ids = new Dictionary<string, string>();
-        TaskItem Copy(TaskItem t)
-        {
-            var c = new TaskItem { Name = t.Name, EstimatedMinutes = t.EstimatedMinutes, Subs = t.Subs.Select(Copy).ToList() };
-            if (today) { c.Done = t.Done; c.WorkedSeconds = t.WorkedSeconds; }
-            ids[t.Id] = c.Id;
-            return c;
-        }
-        WeekPlan[d] = Tasks.Select(Copy).ToList();
-        if (today) { RemapCurrentLeaf(ids); RecheckSkipBreak(); }
-    }
-
-    /// Discards a weekday's list. If it is today's, tasks that also exist in the base (same name) keep today's progress.
-    public void BackToBase(DayOfWeek d)
-    {
-        if (!WeekPlan.Remove(d, out var old) || d != TodayWeekday) return;
-        var ids = new Dictionary<string, string>();
-        void Carry(List<TaskItem> from, List<TaskItem> to)
-        {
-            var pool = from.ToList();
-            foreach (var t in to)
-            {
-                var m = pool.Find(x => x.Name == t.Name);
-                if (m == null) continue;
-                pool.Remove(m);
-                ids[m.Id] = t.Id;
-                t.Done = m.Done; t.WorkedSeconds = m.WorkedSeconds;
-                Carry(m.Subs, t.Subs);
-                t.Recalc();
-            }
-        }
-        Carry(old, Tasks);
-        RemapCurrentLeaf(ids);
-        RecheckSkipBreak();
-    }
-
-    void RemapCurrentLeaf(Dictionary<string, string> ids) =>
-        CurrentLeafId = CurrentLeafId != null ? ids.GetValueOrDefault(CurrentLeafId) : null;
 
     /// After the list changes, chaining without a break only holds if the next leaf is still a sibling of the finished current one.
     internal void RecheckSkipBreak()
@@ -198,7 +154,7 @@ public partial class AppState
             ParentOf(leaf)?.Recalc();
         }
         else if (newName.Length > 0)
-            ActiveTasks().Add(new TaskItem
+            Tasks.Add(new TaskItem
             {
                 Name = newName, EstimatedMinutes = Math.Max(1, (int)Math.Ceiling(FreeSeconds / 60.0)),
                 WorkedSeconds = FreeSeconds, Done = true,
@@ -231,7 +187,8 @@ public partial class AppState
     void CloseDay()
     {
         Today.Date = ResetDay;
-        Today.Tasks = ActiveTasks().Select(t => t.Snapshot()).ToList();
+        var active = ActiveTasks();
+        Today.Tasks = Tasks.Where(t => active.Contains(t) || t.Done || t.RealWorkedSeconds > 0).Select(t => t.Snapshot()).ToList();
         if (Today.Tasks.Count > 0 || Today.Total > 0) Unarchived.Add(Today);
     }
 
@@ -239,7 +196,7 @@ public partial class AppState
     {
         ResetDay = day;
         Today = new DayRecord { Date = day };
-        foreach (var t in WeekPlan.Values.Append(Tasks).SelectMany(l => l))
+        foreach (var t in Tasks)
         {
             t.Done = false; t.WorkedSeconds = 0;
             foreach (var s in t.Subs) { s.Done = false; s.WorkedSeconds = 0; }

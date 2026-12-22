@@ -41,11 +41,11 @@ sealed partial class MainForm
         return false;
     }
 
-    /// Gives a weekday its own list, or sends it back to the base list. Called from the Week window.
-    void SetCustomDay(DayOfWeek day, bool custom)
+    /// The task list or the days of a task changed. Called from the Week window.
+    void PlanChanged()
     {
         Tick();
-        if (custom) S.Customize(day); else S.BackToBase(day); // both drop SkipBreak unless the next leaf is still a sibling
+        S.RecheckSkipBreak();
         RefreshPending();
         Commit();
     }

@@ -12,6 +12,8 @@ public class TaskItem
     public bool Done { get; set; }
     public int WorkedSeconds { get; set; }
     public List<TaskItem> Subs { get; set; } = new();
+    public HashSet<DayOfWeek> OffDays { get; set; } = new(); // weekdays it is hidden on. Empty = every day
+    public bool OnDay(DayOfWeek d) => !OffDays.Contains(d);
     [JsonIgnore] public int RemainingSeconds => Math.Max(0, EstimatedMinutes * 60 - WorkedSeconds);
 
     /// Seconds really worked: WorkedSeconds of a block counts subblocks ticked by hand as fully worked.
@@ -24,6 +26,7 @@ public class TaskItem
     {
         var c = (TaskItem)MemberwiseClone();
         c.Subs = Subs.Select(s => s.Snapshot()).ToList();
+        c.OffDays = new(OffDays);
         return c;
     }
 
@@ -53,8 +56,7 @@ public partial class AppState
     public bool FreeMode { get; set; } // work phases use WorkDuration and feed no task: time is logged at the end
     public int FreeSeconds { get; set; } // free work not yet logged on a task
     public List<long> Sessions { get; set; } = new();
-    public List<TaskItem> Tasks { get; set; } = new(); // base list. ActiveTasks() is the one in use today
-    public Dictionary<DayOfWeek, List<TaskItem>> WeekPlan { get; set; } = new(); // weekdays with their own list
+    public List<TaskItem> Tasks { get; set; } = new(); // the only list. ActiveTasks() filters it to today
     public string ResetDay { get; set; } = "";
     public DayRecord? TodayRecord { get; set; } // missing in files saved before day tracking
     [JsonIgnore] public DayRecord Today { get => TodayRecord ??= new() { Date = ResetDay }; private set => TodayRecord = value; }
@@ -84,7 +86,7 @@ public partial class AppState
         s.WorkDuration = Math.Max(1, s.WorkDuration);
         s.BreakDuration = Math.Max(1, s.BreakDuration);
         if (s.Mode != "break") s.Mode = "work";
-        foreach (var t in s.WeekPlan.Values.Append(s.Tasks).SelectMany(l => l)) t.Recalc();
+        foreach (var t in s.Tasks) t.Recalc();
         if (!DateTime.TryParseExact(s.ResetDay, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) s.ResetDay = "";
         if (s.TodayRecord == null) // first run after the upgrade: start from the progress already made
         {

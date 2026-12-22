@@ -14,6 +14,7 @@ enum ListMode
     Done = 4,     // show what is done
     Worked = 8,   // show worked / estimated instead of left / estimated
     Run = 16,     // start / pause and reset icons on each row (main window only)
+    Days = 32,    // weekday chips on each top-level row (weekly plan)
     Live = Edit | Tick | Done,
     Tracker = Done | Worked,
 }
@@ -31,7 +32,14 @@ sealed class TaskListView : Panel
     readonly TextBox txtRename = new() { Visible = false };
     readonly NumericUpDown numRename = new() { Minimum = 1, Maximum = 999, TextAlign = HorizontalAlignment.Center, Visible = false };
 
+    static readonly (DayOfWeek Day, string Text)[] Week =
+    {
+        (DayOfWeek.Monday, "Mo"), (DayOfWeek.Tuesday, "Tu"), (DayOfWeek.Wednesday, "We"), (DayOfWeek.Thursday, "Th"),
+        (DayOfWeek.Friday, "Fr"), (DayOfWeek.Saturday, "Sa"), (DayOfWeek.Sunday, "Su"),
+    };
+
     List<TaskItem> list = new();
+    List<TaskItem>? sourceList; // full list behind a filtered one: top-level changes are applied to both
     ListMode mode = ListMode.Live;
     // Flat view of the list: each task followed by its subblocks. Parent is null for top-level rows.
     readonly List<(TaskItem Item, TaskItem? Parent)> rows = new();
@@ -53,6 +61,7 @@ sealed class TaskListView : Panel
     bool CanTick => mode.HasFlag(ListMode.Tick);
     bool ShowsDone => mode.HasFlag(ListMode.Done);
     bool CanRun => mode.HasFlag(ListMode.Run);
+    bool ShowsDays => mode.HasFlag(ListMode.Days);
     bool Running(TaskItem t) => CanRun && IsRunningTask?.Invoke(t) == true;
 
     /// Redraws the rows, e.g. when the running task changes.
@@ -92,12 +101,13 @@ sealed class TaskListView : Panel
     }
 
     /// Shows a list and redraws it. Edits in progress are dropped if what they point at is no longer there.
-    public void Bind(List<TaskItem> tasks, ListMode newMode, string emptyText)
+    /// When tasks is a filtered copy, source is the list that also gets its adds, deletes and reorders.
+    public void Bind(List<TaskItem> tasks, ListMode newMode, string emptyText, List<TaskItem>? source = null)
     {
         int oldCount = rows.Count;
         bool modeChanged = mode != newMode;
-        bool switched = list != tasks || modeChanged;
         list = tasks;
+        sourceList = source == tasks ? null : source;
         mode = newMode;
         lblNoTasks.Text = emptyText;
         rows.Clear();
@@ -106,8 +116,19 @@ sealed class TaskListView : Panel
             rows.Add((t, null));
             foreach (var s in t.Subs) rows.Add((s, t));
         }
-        if (editItem != null && (switched || editRow >= rows.Count || rows[editRow].Item != editItem)) EndRename();
-        if (addParent != null && (switched || !list.Contains(addParent))) SetAddParent(null);
+        if (editItem != null)
+        {
+            int i = rows.FindIndex(r => r.Item == editItem);
+            if (modeChanged || i < 0) EndRename();
+            else if (i != editRow) // the row moved: the rename fields follow it
+            {
+                int dy = (i - editRow) * lstTasks.ItemHeight;
+                txtRename.Top += dy;
+                numRename.Top += dy;
+                editRow = i;
+            }
+        }
+        if (addParent != null && (modeChanged || !list.Contains(addParent))) SetAddParent(null);
         if (lstTasks.Items.Count != rows.Count)
         {
             lstTasks.BeginUpdate();
@@ -165,7 +186,11 @@ sealed class TaskListView : Panel
             addParent.Subs.Add(item);
             addParent.Recalc();
         }
-        else list.Add(item);
+        else
+        {
+            list.Add(item);
+            sourceList?.Add(item);
+        }
         ClearInput();
         Changed?.Invoke();
     }
@@ -188,8 +213,19 @@ sealed class TaskListView : Panel
     Rectangle ItemRect(int i) => RowRect(lstTasks.GetItemRectangle(i), IsSub(i));
     bool IsSub(int i) => rows[i].Parent != null;
 
+    // Chip of the k-th weekday (Monday first) inside the days zone.
+    Rectangle DayRect(Rectangle days, int k) => new(days.X + k * D(21), days.Y + (days.Height - D(18)) / 2, D(19), D(18));
+
+    int DayAt(Rectangle days, Point p)
+    {
+        if (days.Width > 0)
+            for (int k = 0; k < Week.Length; k++)
+                if (DayRect(days, k).Contains(p)) return k;
+        return -1;
+    }
+
     // What the mode does not allow gets no width, so it is neither drawn nor clickable.
-    (Rectangle grip, Rectangle check, Rectangle name, Rectangle mins, Rectangle edit, Rectangle del, Rectangle add, Rectangle start, Rectangle reset) Zones(Rectangle r, bool sub)
+    (Rectangle grip, Rectangle check, Rectangle name, Rectangle days, Rectangle mins, Rectangle edit, Rectangle del, Rectangle add, Rectangle start, Rectangle reset) Zones(Rectangle r, bool sub)
     {
         int y = r.Y, h = r.Height;
         bool ed = Editable;
@@ -202,8 +238,10 @@ sealed class TaskListView : Panel
         var reset = run ? new Rectangle(add.X - D(24), y, D(22), h) : new Rectangle(add.X, y, 0, h);
         var start = run ? new Rectangle(reset.X - D(24), y, D(22), h) : reset;
         var mins = new Rectangle(start.X - D(66), y, D(62), h);
-        var name = new Rectangle(check.Right + D(6), y, mins.X - check.Right - D(10), h);
-        return (grip, check, name, mins, edit, del, add, start, reset);
+        int dw = ShowsDays && !sub ? 6 * D(21) + D(19) : 0;
+        var days = new Rectangle(mins.X - dw, y, dw, h);
+        var name = new Rectangle(check.Right + D(6), y, days.X - check.Right - D(10), h);
+        return (grip, check, name, days, mins, edit, del, add, start, reset);
     }
 
     int RowAt(Point p)
@@ -229,7 +267,7 @@ sealed class TaskListView : Panel
             {
                 var z = Zones(ItemRect(i), IsSub(i));
                 if (z.grip.Contains(e.Location)) cursor = Cursors.SizeAll;
-                else if ((CanTick && z.check.Contains(e.Location)) || z.add.Contains(e.Location) || z.start.Contains(e.Location) || z.reset.Contains(e.Location) || z.edit.Contains(e.Location) || z.del.Contains(e.Location)) cursor = Cursors.Hand;
+                else if ((CanTick && z.check.Contains(e.Location)) || z.add.Contains(e.Location) || z.start.Contains(e.Location) || z.reset.Contains(e.Location) || z.edit.Contains(e.Location) || z.del.Contains(e.Location) || DayAt(z.days, e.Location) >= 0) cursor = Cursors.Hand;
             }
             lstTasks.Cursor = cursor;
             if (dragIndex >= 0 && dragIndex < rows.Count && e.Button == MouseButtons.Left && Math.Abs(e.Y - dragStart.Y) > D(4))
@@ -248,7 +286,15 @@ sealed class TaskListView : Panel
             if (i < 0 || e.Button != MouseButtons.Left) return;
             var (item, parent) = rows[i];
             var z = Zones(ItemRect(i), parent != null);
-            if (z.check.Contains(e.Location)) { if (CanTick) { ToggleDone(item, parent); Changed?.Invoke(); } }
+            int day = DayAt(z.days, e.Location);
+            if (day >= 0)
+            {
+                var d = Week[day].Day;
+                if (!item.OffDays.Remove(d)) item.OffDays.Add(d);
+                lstTasks.Invalidate();
+                Changed?.Invoke();
+            }
+            else if (z.check.Contains(e.Location)) { if (CanTick) { ToggleDone(item, parent); Changed?.Invoke(); } }
             else if (z.start.Contains(e.Location)) StartClicked?.Invoke(item);
             else if (z.reset.Contains(e.Location)) ResetClicked?.Invoke(item);
             else if (z.add.Contains(e.Location)) SetAddParent(addParent == item ? null : item);
@@ -256,7 +302,7 @@ sealed class TaskListView : Panel
             else if (z.del.Contains(e.Location))
             {
                 EndRename();
-                if (parent == null) { if (addParent == item) SetAddParent(null); list.Remove(item); }
+                if (parent == null) { if (addParent == item) SetAddParent(null); list.Remove(item); sourceList?.Remove(item); }
                 else { parent.Subs.Remove(item); parent.Recalc(); }
                 Changed?.Invoke();
             }
@@ -272,9 +318,14 @@ sealed class TaskListView : Panel
             int to = list.IndexOf(target.Parent ?? target.Item);
             if (from < 0 || to == from) return;
             EndRename();
-            var t = list[from];
+            TaskItem t = list[from], dest = list[to];
             list.RemoveAt(from);
             list.Insert(to, t);
+            if (sourceList != null)
+            {
+                int sf = sourceList.IndexOf(t), st = sourceList.IndexOf(dest);
+                if (sf >= 0 && st >= 0) { sourceList.RemoveAt(sf); sourceList.Insert(st, t); }
+            }
             Changed?.Invoke();
         };
         lstTasks.MouseWheel += (_, e) =>
@@ -325,7 +376,7 @@ sealed class TaskListView : Panel
         bool editMins = item.Subs.Count == 0;
         int top = lstTasks.Top + r.Y + (r.Height - txtRename.Height) / 2;
         txtRename.Text = item.Name;
-        txtRename.Bounds = new Rectangle(lstTasks.Left + z.name.X, top, z.name.Width + (editMins ? 0 : z.mins.Width), txtRename.Height);
+        txtRename.Bounds = new Rectangle(lstTasks.Left + z.name.X, top, z.name.Width + (editMins || z.days.Width > 0 ? 0 : z.mins.Width), txtRename.Height);
         txtRename.Visible = true;
         txtRename.BringToFront();
         numRename.Visible = editMins;
@@ -399,6 +450,20 @@ sealed class TaskListView : Panel
             : $"{t.EstimatedMinutes}m";
         TextRenderer.DrawText(g, mins, monoSmall, z.mins, Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine);
         const TextFormatFlags Centered = TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter;
+        if (z.days.Width > 0)
+            for (int k = 0; k < Week.Length; k++)
+            {
+                var chip = DayRect(z.days, k);
+                bool on = t.OnDay(Week[k].Day);
+                using (var path = RoundRect(chip, D(4)))
+                using (var fill = new SolidBrush(on ? Red : Color.White))
+                using (var pen = new Pen(on ? Red : Color.FromArgb(228, 228, 228)))
+                {
+                    g.FillPath(fill, path);
+                    g.DrawPath(pen, path);
+                }
+                TextRenderer.DrawText(g, Week[k].Text, monoSmall, chip, on ? TextDark : Muted, Centered | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            }
         if (CanRun)
         {
             TextRenderer.DrawText(g, running ? "\uE769" : "\uE768", iconFont, z.start, running ? RunRed : Muted, Centered);
