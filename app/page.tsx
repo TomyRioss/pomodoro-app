@@ -10,6 +10,7 @@ import { TaskList } from "@/components/TaskList";
 import { MotivationalQuote } from "@/components/MotivationalQuote";
 import { SessionCounter } from "@/components/SessionCounter";
 import { Separator } from "@/components/ui/separator";
+import { FreeLogForm } from "@/components/FreeLogForm";
 
 const RED_BG = "#C0392B";
 const RED = "#E8A0A0";
@@ -34,7 +35,17 @@ export default function Home() {
 
   const resetSessions = useCallback(() => setSessions([]), []);
 
-  const { tasks, addTask, toggleTask, removeTask, renameTask, reorderTasks, addWorkedSeconds, getNextTaskMinutes } = useTasks();
+  const { tasks, addTask, toggleTask, removeTask, renameTask, reorderTasks, addWorkedSeconds, getNextTaskMinutes, logFreeWork } = useTasks();
+  // Free mode: timer runs with configured duration, no task linked; time is logged at the end.
+  const [freeMode, setFreeMode] = useState(false);
+  const [freeSeconds, setFreeSeconds] = useState(0);
+  const [askLog, setAskLog] = useState(false);
+  const freeModeRef = useRef(false);
+  freeModeRef.current = freeMode;
+  const getNextWorkMinutes = useCallback(
+    () => (freeModeRef.current ? null : getNextTaskMinutes()),
+    [getNextTaskMinutes],
+  );
   const { startAlarm, stopAlarm, previewTone, tone, setTone } = useAlarm();
   const {
     secondsLeft,
@@ -51,15 +62,37 @@ export default function Home() {
     skipToNext,
     setWorkDuration,
     setBreakDuration,
-  } = useTimer({ startAlarm, stopAlarm, onPhaseComplete, getNextWorkMinutes: getNextTaskMinutes });
+  } = useTimer({ startAlarm, stopAlarm, onPhaseComplete, getNextWorkMinutes });
 
   // Spend elapsed work seconds on pending tasks, top to bottom.
   const lastSecondsRef = useRef(secondsLeft);
   useEffect(() => {
     const elapsed = lastSecondsRef.current - secondsLeft;
     lastSecondsRef.current = secondsLeft;
-    if (mode === "work" && isRunning && elapsed > 0) addWorkedSeconds(elapsed);
-  }, [secondsLeft, mode, isRunning, addWorkedSeconds]);
+    if (mode !== "work" || !isRunning || elapsed <= 0) return;
+    if (freeMode) setFreeSeconds((s) => s + elapsed);
+    else addWorkedSeconds(elapsed);
+  }, [secondsLeft, mode, isRunning, addWorkedSeconds, freeMode]);
+
+  const toggleFreeMode = useCallback(() => {
+    setFreeMode((f) => !f);
+    setFreeSeconds(0);
+    reset();
+  }, [reset]);
+
+  const needsLog = freeMode && mode === "work" && freeSeconds > 0 && (isPendingTransition || askLog);
+
+  const handleSkip = useCallback(() => {
+    if (freeMode && mode === "work" && freeSeconds > 0) { pause(); setAskLog(true); }
+    else skipToNext();
+  }, [freeMode, mode, freeSeconds, pause, skipToNext]);
+
+  const saveFreeLog = useCallback((taskId: string | null, name: string) => {
+    logFreeWork(taskId, name, freeSeconds);
+    setFreeSeconds(0);
+    if (askLog) { setAskLog(false); skipToNext(); }
+    else confirmTransition();
+  }, [logFreeWork, freeSeconds, askLog, skipToNext, confirmTransition]);
 
   const totalSeconds = mode === "work" ? workPhaseSeconds : breakDuration * 60;
   const nextMode = mode === "work" ? "break" : "work";
@@ -73,16 +106,16 @@ export default function Home() {
   }, [secondsLeft]);
 
   useEffect(() => {
-    if (!isPendingTransition) return;
+    if (!isPendingTransition || needsLog) return;
     const handler = (e: KeyboardEvent) => {
       if (e.code === "Space") { e.preventDefault(); confirmTransition(); }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [isPendingTransition, confirmTransition]);
+  }, [isPendingTransition, confirmTransition, needsLog]);
 
   useEffect(() => {
-    if (isPendingTransition) return;
+    if (isPendingTransition || askLog) return;
     const handler = (e: KeyboardEvent) => {
       if (e.code === "Space" && (e.target as HTMLElement).tagName !== "INPUT") {
         e.preventDefault();
@@ -91,14 +124,23 @@ export default function Home() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [isPendingTransition, isRunning, start, pause]);
+  }, [isPendingTransition, askLog, isRunning, start, pause]);
 
   return (
     <main
       className="min-h-screen transition-colors duration-700 px-4 py-10"
       style={{ background: mode === "work" ? `${RED_BG}55` : `${GREEN}55` }}
     >
-      {isPendingTransition && (
+      {needsLog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-4 px-6 py-8 rounded-2xl bg-white shadow-xl max-w-xs w-full mx-4">
+            <span className="text-lg font-bold text-center text-[#1a1a1a]">Sesión libre terminada</span>
+            <FreeLogForm tasks={tasks} seconds={freeSeconds} onSave={saveFreeLog} />
+          </div>
+        </div>
+      )}
+
+      {isPendingTransition && !needsLog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-5 px-10 py-8 rounded-2xl bg-white shadow-xl max-w-xs w-full mx-4">
             <span className="text-lg font-bold text-center text-[#1a1a1a]">
@@ -126,9 +168,17 @@ export default function Home() {
             onStart={start}
             onPause={pause}
             onReset={reset}
-            onSkip={skipToNext}
+            onSkip={handleSkip}
             mode={mode}
           />
+          <div className="flex justify-center pb-2">
+            <button
+              onClick={toggleFreeMode}
+              className={`px-4 py-1 rounded-full text-xs font-semibold border transition-all ${freeMode ? "bg-[#1a1a1a] text-white border-[#1a1a1a]" : "bg-transparent text-[#555] border-border"}`}
+            >
+              Libre {freeMode ? "· activo" : ""}
+            </button>
+          </div>
           <TimerConfig
             workDuration={workDuration}
             breakDuration={breakDuration}

@@ -102,11 +102,27 @@ export function useTasks() {
     [save],
   );
 
+  /** Logs free-mode seconds onto an existing task (by id) or a new done task (by name). */
+  const logFreeWork = useCallback(
+    (taskId: string | null, name: string, seconds: number) => {
+      if (seconds <= 0) return;
+      if (taskId) {
+        save(tasksRef.current.map((t) => (t.id === taskId ? { ...t, workedSeconds: t.workedSeconds + seconds } : t)));
+      } else if (name.trim()) {
+        save([...tasksRef.current, {
+          id: crypto.randomUUID(), name: name.trim(), estimatedMinutes: Math.max(1, Math.ceil(seconds / 60)),
+          done: true, workedSeconds: seconds,
+        }]);
+      }
+    },
+    [save],
+  );
+
   /** Remaining minutes of the first pending task, or null if none. */
   const getNextTaskMinutes = useCallback((): number | null => {
     const next = tasksRef.current.find((t) => !t.done);
     return next ? Math.max(1, Math.ceil(remainingSeconds(next) / 60)) : null;
   }, []);
 
-  return { tasks, addTask, toggleTask, removeTask, renameTask, reorderTasks, addWorkedSeconds, getNextTaskMinutes };
+  return { tasks, addTask, toggleTask, removeTask, renameTask, reorderTasks, addWorkedSeconds, getNextTaskMinutes, logFreeWork };
 }

@@ -85,11 +85,22 @@ export const ALARM_TONE_OPTIONS = (Object.keys(TONES) as AlarmTone[]).map((k) =>
   label: TONES[k].label,
 }));
 
+function loadTone(): AlarmTone {
+  if (typeof window === "undefined") return "sharp";
+  const v = localStorage.getItem("pomo_tone") as AlarmTone | null;
+  return v && v in TONES ? v : "sharp";
+}
+
 export function useAlarm() {
-  const [tone, setTone] = useState<AlarmTone>("sharp");
+  const [tone, setToneState] = useState<AlarmTone>(loadTone);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const toneRef = useRef<AlarmTone>(tone);
   toneRef.current = tone;
+
+  const setTone = useCallback((t: AlarmTone) => {
+    setToneState(t);
+    localStorage.setItem("pomo_tone", t);
+  }, []);
 
   const beep = useCallback(() => {
     try {

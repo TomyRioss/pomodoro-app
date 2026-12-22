@@ -131,7 +131,11 @@ public partial class AppState
             {
                 SecondsLeft = remaining;
                 Today.Started = true;
-                if (Mode == "work") { Today.WorkedSeconds += elapsed; ApplyWork(elapsed); }
+                if (Mode == "work")
+                {
+                    Today.WorkedSeconds += elapsed;
+                    if (FreeMode) FreeSeconds += elapsed; else ApplyWork(elapsed);
+                }
                 else Today.BreakSeconds += elapsed;
                 r |= Advanced.Progress;
             }
@@ -181,6 +185,25 @@ public partial class AppState
                 if (!l.Done && left > 0) left -= Spend(l, left);
             t.Recalc();
         }
+    }
+
+    /// Puts the unlogged free seconds on an existing leaf, or on a new task (done) named newName.
+    public void LogFree(TaskItem? leaf, string newName)
+    {
+        if (FreeSeconds <= 0) return;
+        if (leaf != null)
+        {
+            leaf.WorkedSeconds += FreeSeconds;
+            leaf.Done |= leaf.WorkedSeconds >= leaf.EstimatedMinutes * 60;
+            ParentOf(leaf)?.Recalc();
+        }
+        else if (newName.Length > 0)
+            ActiveTasks().Add(new TaskItem
+            {
+                Name = newName, EstimatedMinutes = Math.Max(1, (int)Math.Ceiling(FreeSeconds / 60.0)),
+                WorkedSeconds = FreeSeconds, Done = true,
+            });
+        FreeSeconds = 0;
     }
 
     static int Spend(TaskItem l, int left)

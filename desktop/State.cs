@@ -50,6 +50,8 @@ public partial class AppState
     public bool PendingWork { get; set; }
     public string? CurrentLeafId { get; set; } // block the running work phase was sized for
     public bool SkipBreak { get; set; } // a subblock just finished: next phase is the next sibling, no break
+    public bool FreeMode { get; set; } // work phases use WorkDuration and feed no task: time is logged at the end
+    public int FreeSeconds { get; set; } // free work not yet logged on a task
     public List<long> Sessions { get; set; } = new();
     public List<TaskItem> Tasks { get; set; } = new(); // base list. ActiveTasks() is the one in use today
     public Dictionary<DayOfWeek, List<TaskItem>> WeekPlan { get; set; } = new(); // weekdays with their own list

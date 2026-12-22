@@ -61,6 +61,7 @@ sealed partial class MainForm
     /// The block chosen with Start keeps the next work phase until it is done; then the first pending one.
     int NextWorkSeconds()
     {
+        if (S.FreeMode) { S.CurrentLeafId = null; return S.WorkPhaseSeconds = S.WorkDuration * 60; }
         var chosen = S.ActiveTasks().SelectMany(t => t.Leaves()).FirstOrDefault(l => l.Id == S.CurrentLeafId && !l.Done);
         var next = chosen ?? S.NextLeaf();
         S.CurrentLeafId = next?.Id;
@@ -86,9 +87,31 @@ sealed partial class MainForm
         Commit();
     }
 
+    bool NeedsFreeLog => S.FreeMode && S.Mode == "work" && S.FreeSeconds > 0;
+
+    /// Asks where the free time goes and logs it. Modal; reentrant calls are ignored.
+    void AskFreeLog()
+    {
+        if (askingFreeLog || S.FreeSeconds <= 0) return;
+        askingFreeLog = true;
+        using (var dlg = new FreeLogDialog(S, S.FreeSeconds, D))
+            if (dlg.ShowDialog(this) == DialogResult.OK) S.LogFree(dlg.Selected, dlg.NewName);
+        askingFreeLog = false;
+        Commit();
+    }
+
+    void ToggleFreeMode()
+    {
+        Tick();
+        if (S.FreeSeconds > 0) AskFreeLog();
+        S.FreeMode = !S.FreeMode;
+        Reset();
+    }
+
     void SkipToNext()
     {
         Tick();
+        if (NeedsFreeLog) { S.IsRunning = false; S.DeadlineUtc = null; AskFreeLog(); }
         alarm.Stop(); previewing = false;
         HidePending();
         S.IsPendingTransition = false;
@@ -136,6 +159,13 @@ sealed partial class MainForm
         }
         var leaf = S.StartLeafOf(t);
         if (leaf == null) { SystemSounds.Beep.Play(); return; }
+        if (S.FreeMode) // working on a task ends free mode
+        {
+            if (S.FreeSeconds > 0) { S.IsRunning = false; S.DeadlineUtc = null; AskFreeLog(); }
+            S.FreeMode = false;
+            leaf = S.StartLeafOf(t);
+            if (leaf == null) { Commit(); return; }
+        }
         alarm.Stop(); previewing = false;
         HidePending();
         S.IsPendingTransition = false;

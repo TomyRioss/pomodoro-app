@@ -23,7 +23,7 @@ sealed partial class MainForm : Form
     TransitionDialog? pendingDlg;
     WeekForm? week;
     string? drawnRunningLeaf; // running leaf the task list was last drawn for
-    bool exiting, trayHintShown, settingsOpen, previewing, saveErrorShown, archiveErrorShown, quoteFailed;
+    bool askingFreeLog, exiting, trayHintShown, settingsOpen, previewing, saveErrorShown, archiveErrorShown, quoteFailed;
     long lastSaveTick, nextArchiveTick; // Environment.TickCount64
 
     readonly Font iconFont = new("Segoe MDL2 Assets", 10f);
@@ -40,6 +40,7 @@ sealed partial class MainForm : Form
     readonly Panel sepQuote = new() { BackColor = Color.FromArgb(200, 200, 200) };
     readonly Label btnSettings = new() { AutoSize = true, Text = "⚙ Settings", Font = new Font("Segoe UI", 8.5f), ForeColor = Muted, Cursor = Cursors.Hand };
     readonly Label btnWeek = new() { AutoSize = true, Text = "Week", Font = new Font("Segoe UI", 8.5f), ForeColor = Muted, Cursor = Cursors.Hand };
+    readonly Label btnFree = new() { AutoSize = true, Text = "Libre", Font = new Font("Segoe UI", 8.5f), ForeColor = Muted, Cursor = Cursors.Hand };
     readonly StatsBar stats = new();
     readonly Panel settingsPanel = new();
     readonly NumericUpDown numWork = new() { Minimum = 1, Maximum = 999, TextAlign = HorizontalAlignment.Center };
@@ -87,7 +88,7 @@ sealed partial class MainForm : Form
 
         BuildSettings();
 
-        cardTimer.Controls.AddRange(new Control[] { badge, ring, btnStart, btnReset, btnSkip, stats, sep1, btnSettings, btnWeek, settingsPanel });
+        cardTimer.Controls.AddRange(new Control[] { badge, ring, btnStart, btnReset, btnSkip, stats, sep1, btnSettings, btnWeek, btnFree, settingsPanel });
         cardTasks.Controls.AddRange(new Control[] { lblTasks, lblTaskCount, taskList });
         cardSessions.Controls.AddRange(new Control[] { lblSessions, lblSessCount, btnSessReset, sessPanel });
         scroll.Controls.AddRange(new Control[] { cardTimer, cardTasks, cardSessions, sepQuote, lblQuote });
@@ -98,6 +99,7 @@ sealed partial class MainForm : Form
         btnSkip.Click += (_, _) => SkipToNext();
         btnSettings.Click += (_, _) => { settingsOpen = !settingsOpen; LayoutAll(); };
         btnWeek.Click += (_, _) => ShowWeek();
+        btnFree.Click += (_, _) => ToggleFreeMode();
         btnSessReset.Click += (_, _) => { S.Sessions.Clear(); Commit(); };
         sessPanel.Paint += PaintSessions;
         sessPanel.MouseClick += ClickSessions;
@@ -209,9 +211,13 @@ sealed partial class MainForm : Form
         UpdateStats();
         bool work = S.Mode == "work";
         Color accent = work ? Red : Green;
-        string mmss = $"{S.SecondsLeft / 60:00}:{S.SecondsLeft % 60:00}";
+        int shown = work && S.FreeMode ? S.WorkPhaseSeconds - S.SecondsLeft : S.SecondsLeft; // free mode: stopwatch, counts up
+        string mmss = $"{shown / 60:00}:{shown % 60:00}";
 
-        badge.Text = work ? "  FOCUS  " : "  BREAK  ";
+        badge.Text = !work ? "  BREAK  " : S.FreeMode ? "  LIBRE  " : "  FOCUS  ";
+        btnFree.Text = S.FreeMode ? "● Libre" : "Libre";
+        btnFree.ForeColor = S.FreeMode ? TextDark : Muted;
+        if (btnFree.Font.Bold != S.FreeMode) btnFree.Font = new Font(btnFree.Font, S.FreeMode ? FontStyle.Bold : FontStyle.Regular);
         badge.BackColor = accent;
         badge.Left = (cardTimer.Width - badge.Width) / 2;
 
@@ -269,8 +275,9 @@ sealed partial class MainForm : Form
         ty += D(54);
         stats.Bounds = new Rectangle(D(16), ty, W - D(32), D(38)); ty += D(46);
         sep1.Bounds = new Rectangle(D(16), ty, W - D(32), 1); ty += D(10);
-        btnSettings.Location = new Point((W - btnSettings.Width - D(24) - btnWeek.Width) / 2, ty);
-        btnWeek.Location = new Point(btnSettings.Right + D(24), ty); ty += btnSettings.Height + D(8);
+        btnSettings.Location = new Point((W - btnSettings.Width - D(24) - btnWeek.Width - D(24) - btnFree.Width) / 2, ty);
+        btnWeek.Location = new Point(btnSettings.Right + D(24), ty);
+        btnFree.Location = new Point(btnWeek.Right + D(24), ty); ty += btnSettings.Height + D(8);
         settingsPanel.Visible = settingsOpen;
         if (settingsOpen) { settingsPanel.Bounds = new Rectangle(0, ty, W, D(84)); ty += D(84); }
         cardTimer.Bounds = new Rectangle(x0, y, W, ty + D(8));
@@ -302,6 +309,11 @@ sealed partial class MainForm : Form
     void ShowPending()
     {
         if (pendingDlg != null) return;
+        if (NeedsFreeLog) // free session ended: log it, then go to the break
+        {
+            if (!askingFreeLog) BeginInvoke(() => { AskFreeLog(); ConfirmTransition(); });
+            return;
+        }
         bool work = S.Mode == "work";
         var nextBlock = work && S.SkipBreak ? S.NextLeaf() : null; // subblock finished: announce the next one
         string nextName = nextBlock?.Name ?? "";
