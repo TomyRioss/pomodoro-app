@@ -104,7 +104,7 @@ sealed class WeekForm : Form
     }
 
     List<TaskItem> TasksFor(DateTime day) =>
-        day >= Today ? S.ListFor(day.DayOfWeek) : RecordFor(day)?.Tasks ?? new();
+        day >= Today ? S.ListFor(day) : RecordFor(day)?.Tasks ?? new();
 
     void GoTo(DateTime day)
     {
@@ -129,6 +129,7 @@ sealed class WeekForm : Form
         {
             lblDay.Text = "Weekly plan";
             lblKind.Text = "";
+            taskList.Today = Today;
             taskList.Bind(S.Tasks, ListMode.Edit | ListMode.Days, "No tasks");
         }
         else ShowDay();
@@ -153,6 +154,7 @@ sealed class WeekForm : Form
         else if (past) stats.Set();
         else stats.Set(("TASKS", $"{tasks.Count}"), ("PLANNED", StatsBar.Time(tasks.Sum(t => t.EstimatedMinutes * 60.0))));
 
+        taskList.Today = Today;
         var mode = past ? ListMode.Tracker : today ? ListMode.Tracker | ListMode.Edit : ListMode.PlanView;
         taskList.Bind(tasks, mode, past && record == null ? "The app did not record this day" : "No tasks",
             source: today ? S.Tasks : null);

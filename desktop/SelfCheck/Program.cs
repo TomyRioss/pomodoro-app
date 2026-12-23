@@ -137,13 +137,14 @@ try
     Console.WriteLine("-- days per task");
     static TaskItem Off(TaskItem t, params DayOfWeek[] days) { t.OffDays = days.ToHashSet(); return t; }
     static string Names(List<TaskItem> l) => string.Join(",", l.Select(t => t.Name));
+    static DateTime Day(DayOfWeek d) => new DateTime(2026, 12, 14).AddDays(((int)d + 6) % 7); // week of Monday 2026-12-14
     s = New(At(10), Off(Item("A", 60), DayOfWeek.Tuesday), Item("B", 60), Off(Item("P", 0, Item("S1", 30)), DayOfWeek.Wednesday));
     var (off, on) = (s.Tasks[0], s.Tasks[1]);
-    Check("no off days = every day", Enum.GetValues<DayOfWeek>().All(on.OnDay) && on.OffDays.Count == 0);
-    Check("off day", !off.OnDay(DayOfWeek.Tuesday) && off.OnDay(DayOfWeek.Wednesday));
-    Check("ListFor filters by day, keeping order", Names(s.ListFor(DayOfWeek.Tuesday)) == "B,P" && Names(s.ListFor(DayOfWeek.Wednesday)) == "A,B" && Names(s.ListFor(DayOfWeek.Monday)) == "A,B,P");
+    Check("no off days = every day", Enum.GetValues<DayOfWeek>().All(d => on.OnDay(Day(d))) && on.OffDays.Count == 0);
+    Check("off day", !off.OnDay(Day(DayOfWeek.Tuesday)) && off.OnDay(Day(DayOfWeek.Wednesday)));
+    Check("ListFor filters by day, keeping order", Names(s.ListFor(Day(DayOfWeek.Tuesday))) == "B,P" && Names(s.ListFor(Day(DayOfWeek.Wednesday))) == "A,B" && Names(s.ListFor(Day(DayOfWeek.Monday))) == "A,B,P");
     Check("today's list is ListFor(today)", Names(s.ActiveTasks()) == "B,P");
-    Check("ListFor is always a new list with the same tasks", s.ListFor(DayOfWeek.Monday) != s.Tasks && s.ListFor(DayOfWeek.Monday) != s.ListFor(DayOfWeek.Monday) && s.ListFor(DayOfWeek.Monday)[0] == off);
+    Check("ListFor is always a new list with the same tasks", s.ListFor(Day(DayOfWeek.Monday)) != s.Tasks && s.ListFor(Day(DayOfWeek.Monday)) != s.ListFor(Day(DayOfWeek.Monday)) && s.ListFor(Day(DayOfWeek.Monday))[0] == off);
     s.CurrentLeafId = off.Id;
     Check("next block skips the task off today", s.NextLeaf() == on);
     Start(s, At(10)); Run(s, At(10), At(10, 1)); Pause(s, At(10, 1));
@@ -157,6 +158,28 @@ try
     s.Tasks[1].Done = true;
     Start(s, At(10)); Run(s, At(10), At(10, 1)); Pause(s, At(10, 1)); Run(s, At(10, 1), At(10, 2));
     Check("only off tasks pending: no block, no pause", s.NextLeaf() == null && s.Today.PausedSeconds == 0 && s.Tasks[0].WorkedSeconds == 0);
+
+    Console.WriteLine("-- every N days");
+    s = New(At(3, 50, 0, 16), Item("E", 60), Item("B", 60)); // still Tuesday 2026-12-15
+    var ev = s.Tasks[0];
+    ev.EveryDays = 2; ev.EveryFrom = "2026-12-15";
+    s.CurrentLeafId = ev.Id;
+    Check("every 2 days: shows on its start day", s.ResetDay == "2026-12-15" && Names(s.ActiveTasks()) == "E,B");
+    s.Advance(At(4, 1, 0, 16));
+    Check("every 2 days: gone after 4am", s.ResetDay == "2026-12-16" && Names(s.ActiveTasks()) == "B" && s.CurrentLeafId == null);
+    s.CurrentLeafId = ev.Id;
+    Start(s, At(10, 0, 0, 16)); Run(s, At(10, 0, 0, 16), At(10, 1, 0, 16)); Pause(s, At(10, 1, 0, 16));
+    Check($"every 2 days: no time on an off day (E {ev.WorkedSeconds}s, B {s.Tasks[1].WorkedSeconds}s)", ev is { Done: false, WorkedSeconds: 0 } && s.Tasks[1].WorkedSeconds == 60);
+    s.Save(); s = AppState.Load();
+    Check("every 2 days: survives save and load", s.Tasks[0] is { EveryDays: 2, EveryFrom: "2026-12-15" } && s.Tasks[1] is { EveryDays: 0, EveryFrom: "" } && Names(s.ActiveTasks()) == "B");
+    s.Advance(At(3, 59, 0, 17));
+    Check("every 2 days: still hidden before 4am", s.ResetDay == "2026-12-16" && Names(s.ActiveTasks()) == "B");
+    s.Advance(At(4, 1, 0, 17));
+    Check("every 2 days: back after 4am", s.ResetDay == "2026-12-17" && Names(s.ActiveTasks()) == "E,B");
+    Check("every 2 days: day record includes it on its day", Names(s.Unarchived.Single(d => d.Date == "2026-12-15").Tasks) == "E,B");
+    Check("every 2 days: day record excludes it on the off day", Names(s.Unarchived.Single(d => d.Date == "2026-12-16").Tasks) == "B");
+
+    RepeatChecks.Run(Check);
 
     Console.WriteLine("-- log free time");
     s = New(At(10), Off(Item("A", 60), DayOfWeek.Tuesday), Item("B", 60));
@@ -313,7 +336,8 @@ try
         {"Id":"m","Name":"Marketing","EstimatedMinutes":120,"Done":false,"WorkedSeconds":17,"Subs":[]}],
         "ResetDay":"2026-12-15","Tone":"sharp","QuoteText":"q","QuoteAuthor":"a","QuoteFetchedUtc":"2026-12-15T09:26:07.3735512Z"}
         """;
-    static string NoOffDays(string json) => json.Replace(",\"OffDays\":[]", "").Replace("\"OffDays\":[],", "");
+    static string NoOffDays(string json) => new[] { "\"OffDays\":[]", "\"EveryDays\":0", "\"EveryFrom\":\"\"" } // fields old files lack, at their defaults
+        .Aggregate(json, (j, f) => j.Replace("," + f, "").Replace(f + ",", ""));
     old = NoOffDays(old);
     File.WriteAllText(Path.Combine(dir, "state.json"), old);
     s = AppState.Load();

@@ -24,13 +24,13 @@ public partial class AppState
 
     // ---------- lists ----------
 
-    public DayOfWeek TodayWeekday => ParseDay(ResetDay == "" ? DayOf(DateTime.UtcNow) : ResetDay).DayOfWeek;
+    public DateTime TodayDate => ParseDay(ResetDay == "" ? DayOf(DateTime.UtcNow) : ResetDay);
 
     /// Always a new list: adding to it or removing from it does not change Tasks.
-    public List<TaskItem> ListFor(DayOfWeek d) => Tasks.Where(t => t.OnDay(d)).ToList();
+    public List<TaskItem> ListFor(DateTime day) => Tasks.Where(t => t.OnDay(day)).ToList();
 
     /// The tasks that show up today.
-    public List<TaskItem> ActiveTasks() => ListFor(TodayWeekday);
+    public List<TaskItem> ActiveTasks() => ListFor(TodayDate);
 
     public TaskItem? NextLeaf() => ActiveTasks().SelectMany(t => t.Leaves()).FirstOrDefault(t => !t.Done);
     public TaskItem? ParentOf(TaskItem? x) => x == null ? null : ActiveTasks().FirstOrDefault(t => t.Subs.Contains(x));
