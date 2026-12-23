@@ -1,38 +1,66 @@
 # Pomodoro App
 
-A focused, minimal Pomodoro timer built with Next.js 16, React 19, and TailwindCSS. Designed to keep you in flow — no distractions, no accounts, no cloud sync required.
+A focused, minimal Pomodoro timer for Windows, built with WinForms on .NET 9. Designed to keep you in flow — no accounts, no cloud sync.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-red.svg)](LICENSE)
-[![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://typescriptlang.org)
+[![.NET](https://img.shields.io/badge/.NET-9-512BD4)](https://dotnet.microsoft.com)
+[![Windows](https://img.shields.io/badge/platform-Windows-0078D6)](#getting-started)
 [![Contributions Welcome](https://img.shields.io/badge/contributions-welcome-brightgreen)](CONTRIBUTING.md)
 
 ---
 
 ## Vision
 
-Most productivity tools add friction. Pomodoro App does the opposite — it gets out of your way. The timer is the hero. Everything else (tasks, sessions, quotes) is secondary and available when you need it.
+Most productivity tools add friction. Pomodoro App does the opposite — it gets out of your way. The timer is the hero. Everything else (tasks, sessions, quotes) sits below it.
 
 The project is built on three principles:
 
-- **Accuracy first** — the countdown uses a Web Worker so it never freezes or drifts, even when the browser tab is hidden
-- **Zero dependency on your focus** — no account, no server, no internet required after load
-- **Open and extensible** — MIT licensed, modular architecture, easy to fork and customize
+- **Accuracy first** — time is measured with timestamps, not by counting ticks, so a running phase keeps its end time even if you close the app or reboot
+- **Local by default** — no account, your data stays on your PC. The only network request is the motivational quote
+- **Open and extensible** — MIT licensed, easy to fork and customize
 
 ---
 
 ## Features
 
-- **Real-time countdown** — Web Worker based interval, immune to background tab throttling
-- **Work / Break modes** — smooth color transitions with alarm on phase completion
-- **Circular progress ring** — visual feedback on remaining time
-- **Customizable durations** — set work and break minutes independently
-- **Alarm tones** — Sharp, Gentle, Bell, Pulse
-- **Task list** — add tasks with estimated time, mark done, persisted in `localStorage`
-- **Session counter** — tracks completed work + break cycles
-- **Motivational quotes** — fetched from API and cached locally for 6 hours
-- **Keyboard shortcuts** — `Space` to start/pause or confirm transitions
-- **PC-first responsive design** — works on mobile too
+- **Work / Break modes** — color change, circular progress ring and an alarm on phase completion
+- **Customizable durations** — work and break minutes (defaults 25 / 5)
+- **Alarm tones** — Sharp, Gentle, Bell, Pulse, with preview
+- **Task list** — estimated minutes, subblocks, rename, drag to reorder, per-task start and reset
+- **Task repetition** — choose on which days each task shows up (see below)
+- **Free mode** (`Libre`) — the timer counts up; you then log the time on an existing block or a new task
+- **Week view** — past days, today live and the plan for the days ahead
+- **Day tracking** — worked, paused and break time; the day resets at 4:00 local time
+- **Session counter** — completed work + break cycles
+- **Motivational quotes** — from [zenquotes.io](https://zenquotes.io), cached for 6 hours
+- **System tray** — closing the window keeps the app running; exit from the tray icon menu
+
+---
+
+## Task Repetition
+
+Set per task in the Week window, under **Edit weekly plan**:
+
+| Mode | The task shows up |
+|------|-------------------|
+| Every day | Daily (default) |
+| Days of week | Only on the weekdays you select |
+| Every N days | Every N days (2 to 365), counted from a starting date |
+
+The "every N days" calendar is fixed: skipping a day does not move the following dates.
+
+---
+
+## Data
+
+Everything is stored as JSON in `%APPDATA%\Pomodoro`:
+
+| File | Content |
+|------|---------|
+| `state.json` | Tasks, timer and settings |
+| `history.json` | Past days |
+
+The previous save of each file is kept as `.bak`, and a damaged file is copied to `.bad`. Set the `POMODORO_DATA_DIR` environment variable to use another folder.
 
 ---
 
@@ -40,13 +68,10 @@ The project is built on three principles:
 
 | Layer | Technology |
 |-------|-----------|
-| Framework | Next.js 16 (App Router) |
-| Language | TypeScript 5 |
-| Styling | TailwindCSS 4 |
-| UI Components | shadcn/ui (Base UI) |
-| Toasts | Sonner |
-| Icons | Lucide React |
-| Timer | Web Worker (`public/timer-worker.js`) |
+| Platform | Windows |
+| Framework | .NET 9 (WinForms) |
+| Language | C# |
+| Storage | JSON files (`System.Text.Json`) |
 
 ---
 
@@ -54,25 +79,37 @@ The project is built on three principles:
 
 ### Prerequisites
 
-- Node.js 18+
-- npm 9+
+- Windows
+- [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
 
-### Installation
+### Run
 
 ```bash
 git clone https://github.com/TomyRioss/pomodoro-app.git
 cd pomodoro-app
-npm install
-npm run dev
+dotnet run --project desktop/Pomodoro.csproj
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
-
-### Build for Production
+### Build
 
 ```bash
-npm run build
-npm start
+dotnet build desktop/Pomodoro.csproj -c Release
+```
+
+### Publish
+
+```bash
+dotnet publish desktop/Pomodoro.csproj -c Release -o publish
+```
+
+Run `publish/Pomodoro.exe`. The PC needs the .NET 9 Desktop Runtime.
+
+### SelfCheck
+
+Checks the timer, day and history logic without UI, in a temporary data folder:
+
+```bash
+dotnet run --project desktop/SelfCheck
 ```
 
 ---
@@ -80,23 +117,21 @@ npm start
 ## Project Structure
 
 ```
-app/
-  page.tsx              # Main layout and state orchestration
-  layout.tsx            # Root layout — TooltipProvider, Toaster
-components/
-  TimerDisplay.tsx      # Circular progress ring + countdown display
-  TimerControls.tsx     # Start/Pause/Reset/Skip controls
-  TimerConfig.tsx       # Collapsible settings panel
-  TaskList.tsx          # Task management with localStorage
-  TaskForm.tsx          # Add task form
-  SessionCounter.tsx    # Completed session dot visualization
-  MotivationalQuote.tsx # Cached motivational quote
-  ui/                   # shadcn/ui components (do not edit manually)
-hooks/
-  useTimer.ts           # Core timer logic (Web Worker interval)
-  useAlarm.ts           # Web Audio API alarm synthesis
-public/
-  timer-worker.js       # Web Worker — throttle-proof interval
+desktop/
+  Program.cs            # Entry point, single instance
+  MainForm.cs           # Main window and tray icon
+  MainForm.Engine.cs    # Timer actions (start, pause, skip, free mode)
+  State.cs              # Tasks, repetition and saved state
+  State.Engine.cs       # Time accounting and day rollover
+  History.cs            # Past days
+  Store.cs              # Data folder and crash-safe JSON writes
+  TaskListView.cs       # Task list
+  RepeatPopup.cs        # Task repetition picker
+  WeekForm.cs           # Week window
+  FreeLog.cs            # Free session logging dialog
+  Controls.cs           # Progress ring, stats bar, transition dialog
+  Alarm.cs              # Alarm tone synthesis
+  SelfCheck/            # Logic checks
 ```
 
 ---

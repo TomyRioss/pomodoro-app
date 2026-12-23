@@ -6,19 +6,23 @@ Thanks for your interest in contributing. This document explains how to get star
 
 ### Prerequisites
 
-- Node.js 18+
-- npm 9+
+- Windows
+- .NET 9 SDK
 
 ### Local Setup
 
 ```bash
 git clone https://github.com/TomyRioss/pomodoro-app.git
 cd pomodoro-app
-npm install
-npm run dev
+dotnet run --project desktop/Pomodoro.csproj
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+The app keeps its data in `%APPDATA%\Pomodoro`. To test without touching your real data, set `POMODORO_DATA_DIR` to an empty folder before running it (PowerShell):
+
+```powershell
+$env:POMODORO_DATA_DIR = "$env:TEMP\pomodoro-dev"
+dotnet run --project desktop/Pomodoro.csproj
+```
 
 ## How to Contribute
 
@@ -35,42 +39,42 @@ Open a [Feature Request issue](https://github.com/TomyRioss/pomodoro-app/issues/
 1. Fork the repository
 2. Create a branch: `git checkout -b feat/your-feature` or `fix/your-bug`
 3. Make your changes following the guidelines below
-4. Run `npx tsc --noEmit` — must pass with zero errors
-5. Push and open a PR against `main`
+4. Run `dotnet build desktop/Pomodoro.csproj` — must pass with zero errors
+5. Run `dotnet run --project desktop/SelfCheck` — every check must pass
+6. Push and open a PR against `main`
 
 ## Code Guidelines
 
 | Rule | Detail |
 |------|--------|
-| **Styling** | TailwindCSS only. Never write raw CSS. Never touch `globals.css` |
-| **Components** | Max 500 lines per file. Modularize if needed |
-| **UI Components** | Use shadcn/ui for prebuilt components |
-| **Errors** | Always catch errors. Show visual feedback (toast/banner) + `console.error` |
-| **Responsive** | PC-first, but must work on mobile |
-| **Architecture** | MVC + modular components |
-| **TypeScript** | Strict types. No `any` |
+| **UI** | WinForms built in code (no designer files). UI text in English |
+| **Styling** | Reuse the palette and helpers in `MainForm` (`Red`, `Green`, `Muted`, `TextDark`, `Blend`, `RoundRect`, `MakeButton`). Segoe UI for text |
+| **Scaling** | Wrap pixel sizes in `D()` so the layout follows the screen DPI |
+| **Files** | Max 500 lines per file. Modularize if needed (e.g. `partial class`) |
+| **Dependencies** | .NET only, no extra NuGet packages |
+| **Errors** | Handle expected failures. Tell the user when saving fails or history is damaged (tray balloon) and log details with `Debug.WriteLine` |
+| **Data** | Save through `Store.Write`. Existing `state.json` and `history.json` files must keep loading |
+| **C#** | Nullable reference types enabled. No new warnings |
 
 ## Project Structure
 
 ```
-app/
-  page.tsx          # Main layout and state orchestration
-  layout.tsx        # Root layout (TooltipProvider, Toaster)
-  globals.css       # Do not touch — shadcn managed
-components/
-  TimerDisplay.tsx  # Circular progress ring + countdown
-  TimerControls.tsx # Play/Pause/Reset/Skip buttons
-  TimerConfig.tsx   # Collapsible settings (duration, alarm tone)
-  TaskList.tsx      # Task list with localStorage persistence
-  TaskForm.tsx      # Add task form
-  SessionCounter.tsx# Completed session dots
-  MotivationalQuote.tsx # Fetched quote with cache
-  ui/               # shadcn/ui components (do not edit manually)
-hooks/
-  useTimer.ts       # Core timer logic — Web Worker based interval
-  useAlarm.ts       # Alarm sound synthesis
-public/
-  timer-worker.js   # Web Worker — prevents background tab throttling
+desktop/
+  Pomodoro.csproj    # WinForms app, .NET 9
+  Program.cs         # Entry point, single instance
+  MainForm.cs        # Main window, layout, tray icon, palette
+  MainForm.Engine.cs # Timer ticks, phase transitions, day archiving
+  State.cs           # Tasks and app state (load/save)
+  State.Engine.cs    # Time accounting and day logic (no UI)
+  Store.cs           # Data folder and crash-safe JSON writes
+  History.cs         # Past days record
+  TaskListView.cs    # Task list control
+  RepeatPopup.cs     # Popup to choose when a task repeats
+  WeekForm.cs        # Week view
+  FreeLog.cs         # Dialog to log free time
+  Controls.cs        # Progress ring, stats bar, transition dialog
+  Alarm.cs           # Alarm sounds
+  SelfCheck/         # Console checks for the day logic
 ```
 
 ## Commit Format
@@ -86,4 +90,4 @@ docs: update README
 
 ## Questions
 
-Open a [Discussion](https://github.com/TomyRioss/pomodoro-app/discussions) or email **tomyrios2006@gmail.com**.
+Email **tomyrios2006@gmail.com**.

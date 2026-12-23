@@ -27,7 +27,7 @@ assignees: TomyRioss
 ## Environment
 
 - OS: 
-- Browser: 
+- Windows version: 
 - Version/Commit: 
 
 ## Screenshots

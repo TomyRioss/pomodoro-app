@@ -14,12 +14,13 @@
 ## Checklist
 
 - [ ] My code follows the project's style guidelines (see `CONTRIBUTING.md`)
-- [ ] I have tested my changes locally with `npm run dev`
-- [ ] TypeScript compiles without errors (`npx tsc --noEmit`)
-- [ ] No raw CSS added — TailwindCSS only
-- [ ] Components stay under 500 lines
-- [ ] Errors are caught and shown visually (toast/banner) where applicable
-- [ ] Design is responsive (mobile + desktop)
+- [ ] `dotnet build desktop/Pomodoro.csproj` passes with zero errors and no new warnings
+- [ ] `dotnet run --project desktop/SelfCheck` passes every check
+- [ ] Pixel sizes are wrapped in `D()` and the `MainForm` palette and helpers are reused
+- [ ] Files stay under 500 lines
+- [ ] No extra NuGet packages
+- [ ] Failures are shown to the user when something is lost or not saved, and logged with `Debug.WriteLine`
+- [ ] Existing `state.json` and `history.json` files still load
 
 ## Screenshots (if UI change)
 
